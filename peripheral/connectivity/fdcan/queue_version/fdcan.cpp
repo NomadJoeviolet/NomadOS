@@ -4,6 +4,8 @@
 
 #include <array>
 #include <atomic>
+#include <cstddef>
+#include <new>
 #include "NomadOS/peripheral/connectivity/fdcan/queue_version/fdcan.hpp"
 #include "NomadOS/rtos/objects/semaphore/semaphore.hpp"
 #include "NomadOS/rtos/objects/thread/static_thread.hpp"
@@ -15,7 +17,9 @@ static_assert(std::atomic<StepFn>::is_always_lock_free);
 constinit std::array<std::atomic<StepFn>, 4> portSteps{};
 constinit os::rtos::Semaphore workReady{};
 static_assert(NOMADOS_FDCAN_THREAD_STACK_BASE_BYTES > 0, "FDCAN thread stack base must be positive");
-constinit os::rtos::StaticThread<NOMADOS_FDCAN_THREAD_STACK_BASE_BYTES> worker{};
+using WorkerThread = os::rtos::StaticThread<NOMADOS_FDCAN_THREAD_STACK_BASE_BYTES>;
+alignas(WorkerThread) std::byte workerStorage[sizeof(WorkerThread)]{};
+WorkerThread* worker{};
 bool workerStarted{};
 
 bool serveRegisteredPorts() {
@@ -43,9 +47,10 @@ Status initThread(std::size_t id, StepFn step) noexcept {
     if (id == 0 || id >= portSteps.size() || step == nullptr) return Status::error;
     portSteps[id].store(step, std::memory_order_release);
     if (workerStarted) return Status::ok;
+    if (worker == nullptr) worker = ::new (static_cast<void*>(workerStorage)) WorkerThread{};
     if (!workReady.init(1, 0) ||
-        !worker.init({"FdcanTask", os::rtos::thread::Priority::aboveNormal, run, nullptr}) ||
-        !worker.start()) {
+        !worker->init({"FdcanTask", os::rtos::thread::Priority::aboveNormal, run, nullptr}) ||
+        !worker->start()) {
         portSteps[id].store(nullptr, std::memory_order_release);
         return Status::error;
     }
