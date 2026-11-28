@@ -1,5 +1,3 @@
 /tmp/
 *.tmp
 /build/
-__pycache__/
-*.py[cod]
