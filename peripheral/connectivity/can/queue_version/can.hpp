@@ -20,7 +20,8 @@
 
 namespace os::can::detail {
 struct Worker;
-[[nodiscard]] Status initThread() noexcept;
+using StepFn = bool (*)();
+[[nodiscard]] Status initThread(std::size_t id, StepFn step) noexcept;
 void notifyThread() noexcept;
 } // namespace os::can::detail
 
@@ -69,7 +70,7 @@ public:
         static_assert(runtimeEnabled, "Can runtime is disabled for this logical port");
         if (!Owner::canClaim(bsp::Peripheral::Can, LogicalId)) return Status::error;
         if (Owner::owns(bsp::Peripheral::Can, LogicalId)) return Status::ok;
-        auto status = can::detail::initThread();
+        auto status = can::detail::initThread(LogicalId, &process);
         if (status != Status::ok) return status;
         status = Backend::bindRxFifo0Handler(&onRxFifo0);
         if (status != Status::ok) return status;

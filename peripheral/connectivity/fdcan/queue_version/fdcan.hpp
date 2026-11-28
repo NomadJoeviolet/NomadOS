@@ -20,7 +20,8 @@
 
 namespace os::fdcan::detail {
 struct Worker;
-[[nodiscard]] Status initThread() noexcept;
+using StepFn = bool (*)();
+[[nodiscard]] Status initThread(std::size_t id, StepFn step) noexcept;
 void notifyThread() noexcept;
 } // namespace os::fdcan::detail
 
@@ -68,7 +69,7 @@ public:
         static_assert(runtimeEnabled, "Fdcan runtime is disabled for this logical port");
         if (!Owner::canClaim(bsp::Peripheral::Fdcan, LogicalId)) return Status::error;
         if (Owner::owns(bsp::Peripheral::Fdcan, LogicalId)) return Status::ok;
-        auto status = fdcan::detail::initThread();
+        auto status = fdcan::detail::initThread(LogicalId, &process);
         if (status != Status::ok) return status;
         status = Backend::bindRxFifo0Handler(&onRxFifo0);
         if (status != Status::ok) return status;

@@ -43,23 +43,28 @@ NomadOS/
 - **头文件强隔离**：所有公共 `os::rtos::*` 头通过对齐匹配的静态字节存储封装底层控制块，`App` 层完全不接触 `FreeRTOS.h` 或 `task.h`；每次固件链接后自动运行 `verify.cmake` 检查 `SVC` / `PendSV` / `SysTick` 等内核入口归属。
 - **物理单位时间支持**：所有超时与延时接口直接支持 `units::time::milliseconds` 以及显式线程/中断上下文后缀（如 `sendFromThread` / `sendFromISR`）。
 
-### 3. 按需启用的受管外设框架
-外设运行时实例通过编译宏位掩码按需开启，**未启用的端口零静态 RAM 与零初始化开销**：
+### 3. 默认自动接管、按需零开销实例化的外设框架
+板级（如 CubeMX）生成对应外设句柄后，`NomadOS` 默认自动开放全部已生成端口（`NOMADOS_*_RUNTIME_MASK` 默认继承 `BSP_*_AVAILABLE_MASK`），无需在 `App/CMakeLists.txt` 手动配置；同时采用**调用 `init()` 时按需实例化与后台注册**机制，**即使板级生成了多个端口，业务层未调用 `init()` 的端口仍保持零静态 RAM 占用、零后台轮询、不触碰底层 HAL 回调**（可直接裸调 BSP 或 HAL）：
 - `os::Uart<Id>`：读写锁分离，`SyncChannel` 串行化阻塞/IT/DMA 发送；后台共享 `UartTask` 配合 `FrameProcessor` 原生支持空闲单帧（`single_frame`）、流式块（`flow_frame`）与自定义协议帧解析（`typed_frame`），并在锁外派发 `onError` 支持回调内直接同步调用 `stop()` + `start()` 自愈。
 - `os::Fdcan<Id>` / `os::Can<Id>`：支持通过 `NOMADOS_FDCAN_QUEUE_VERSION` / `NOMADOS_CAN_QUEUE_VERSION` 在编译期切换低延迟中断直通版或共享线程队列版。
 - `os::Spi<Id>` / `os::I2c<Id>` / `os::Usrt<Id>`：内置互斥与完成信号量同步，`os::Spi` 支持传入 RAII `CsPolicy` 实现片选与总线的原子事务。
 
-## 常用编译期配置宏（在 `App/CMakeLists.txt` 中按需覆盖）
+## 常用编译期配置宏（仅需定向收敛/覆盖时在 `App/CMakeLists.txt` 中设置）
 
 | 宏名称 | 默认值 | 作用说明 |
 | :--- | :--- | :--- |
-| `NOMADOS_UART_RUNTIME_MASK` | `0u` | 启用的受管 `os::Uart<n>` 位掩码（`1 << n`，`n = 1..12`） |
-| `NOMADOS_SPI_RUNTIME_MASK` | `0u` | 启用的受管 `os::Spi<n>` 位掩码（`1 << n`，`n = 1..6`） |
-| `NOMADOS_I2C_RUNTIME_MASK` | `0u` | 启用的受管 `os::I2c<n>` 位掩码（`1 << n`，`n = 1..6`） |
-| `NOMADOS_USRT_RUNTIME_MASK` | `0u` | 启用的受管 `os::Usrt<n>` 位掩码（`1 << n`，`n = 1..12`） |
-| `NOMADOS_CAN_RUNTIME_MASK` | `0u` | 启用的经典 `os::Can<n>` 位掩码（`1 << n`，`n = 1..3`） |
-| `NOMADOS_FDCAN_RUNTIME_MASK` | `0x6u` | 启用的 `os::Fdcan<n>` 位掩码（默认开启端口 1、2） |
+| `NOMADOS_UART_RUNTIME_MASK` | `BSP_UART_AVAILABLE_MASK` | 允许受管的 `os::Uart<n>` 位掩码（`1u << n`，`n = 1..12`） |
+| `NOMADOS_SPI_RUNTIME_MASK` | `BSP_SPI_AVAILABLE_MASK` | 允许受管的 `os::Spi<n>` 位掩码（`1u << n`，`n = 1..6`） |
+| `NOMADOS_I2C_RUNTIME_MASK` | `BSP_I2C_AVAILABLE_MASK` | 允许受管的 `os::I2c<n>` 位掩码（`1u << n`，`n = 1..6`） |
+| `NOMADOS_USRT_RUNTIME_MASK` | `BSP_USRT_AVAILABLE_MASK` | 允许受管的 `os::Usrt<n>` 位掩码（`1u << n`，`n = 1..12`） |
+| `NOMADOS_CAN_RUNTIME_MASK` | `BSP_CAN_AVAILABLE_MASK` | 允许受管的经典 `os::Can<n>` 位掩码（`1u << n`，`n = 1..3`） |
+| `NOMADOS_FDCAN_RUNTIME_MASK` | `BSP_FDCAN_AVAILABLE_MASK` | 允许受管的 `os::Fdcan<n>` 位掩码（`1u << n`，`n = 1..3`） |
 | `NOMADOS_STARTUP_MAX_THREADS` | `16` | 启动期间最多暂挂的工作线程数量 |
+
+定向覆盖示例（在 `App/CMakeLists.txt` 中按需使用）：
+- **仅保留指定端口受管**：`NOMADOS_UART_RUNTIME_MASK=(1u<<10)`
+- **排除某端口（编译期禁止误调 `os::Uart<9>`）**：`"NOMADOS_UART_RUNTIME_MASK=(BSP_UART_AVAILABLE_MASK & ~(1u<<9))"`
+- **彻底关闭某类受管外设**：`NOMADOS_UART_RUNTIME_MASK=0u`
 
 ## 最小业务层示例（`App/`）
 

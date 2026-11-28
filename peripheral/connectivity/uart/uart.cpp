@@ -3,7 +3,8 @@
 #if NOMADOS_UART_RUNTIME_MASK != 0u
 
 #include <algorithm>
-#include <utility>
+#include <array>
+#include <atomic>
 #include "NomadOS/rtos/objects/semaphore/semaphore.hpp"
 #include "NomadOS/rtos/objects/thread/static_thread.hpp"
 #include "NomadOS/rtos/services/clock.hpp"
@@ -11,6 +12,8 @@
 namespace os::uart::detail {
 namespace {
 
+static_assert(std::atomic<StepFn>::is_always_lock_free);
+constinit std::array<std::atomic<StepFn>, 13> portSteps{};
 constinit os::rtos::Semaphore workReady{};
 static_assert(NOMADOS_UART_THREAD_STACK_BASE_BYTES > 0, "UART thread stack base must be positive");
 constinit os::rtos::StaticThread<NOMADOS_UART_THREAD_STACK_BASE_BYTES> worker{};
@@ -28,19 +31,14 @@ void updateWait(std::uint32_t next, std::uint32_t& wait, std::uint32_t& sampled)
     sampled = now;
 }
 
-template<std::size_t... Ids>
-void serveEnabledPorts(std::index_sequence<Ids...>, std::uint32_t& wait, std::uint32_t& sampled) {
-    ([&] {
-        if constexpr (Ids >= 1 && Ids <= 12 && ((NOMADOS_UART_RUNTIME_MASK >> Ids) & 1u) != 0u)
-            updateWait(Worker::step<Ids>(), wait, sampled);
-    }(), ...);
-}
-
 void run(void*) noexcept {
     for (;;) {
         auto wait = waitForever;
         std::uint32_t sampled{};
-        serveEnabledPorts(std::make_index_sequence<13>{}, wait, sampled);
+        for (std::size_t id = 1; id < portSteps.size(); ++id) {
+            if (const auto step = portSteps[id].load(std::memory_order_acquire))
+                updateWait(step(), wait, sampled);
+        }
         if (wait == 0) continue;
         if (wait == waitForever)
             (void)workReady.acquire(rtos::waitForever);
@@ -51,12 +49,16 @@ void run(void*) noexcept {
 
 } // namespace
 
-Status initThread() noexcept {
+Status initThread(std::size_t id, StepFn step) noexcept {
+    if (id == 0 || id >= portSteps.size() || step == nullptr) return Status::error;
+    portSteps[id].store(step, std::memory_order_release);
     if (workerStarted) return Status::ok;
     if (!workReady.init(1, 0) ||
         !worker.init({"UartTask", os::rtos::thread::Priority::aboveNormal, run, nullptr}) ||
-        !worker.start())
+        !worker.start()) {
+        portSteps[id].store(nullptr, std::memory_order_release);
         return Status::error;
+    }
     workerStarted = true;
     return Status::ok;
 }

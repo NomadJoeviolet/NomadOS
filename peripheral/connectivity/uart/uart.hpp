@@ -23,7 +23,8 @@
 
 namespace os::uart::detail {
 struct Worker;
-[[nodiscard]] Status initThread() noexcept;
+using StepFn = std::uint32_t (*)();
+[[nodiscard]] Status initThread(std::size_t id, StepFn step) noexcept;
 void notifyThread() noexcept;
 } // namespace os::uart::detail
 
@@ -62,7 +63,7 @@ public:
         if (!Owner::canClaim(bsp::Peripheral::Uart, LogicalId)) return Status::error;
         if (Owner::owns(bsp::Peripheral::Uart, LogicalId)) return Status::ok;
         if (!rx_mutex_.init() || !tx_channel_.init(true) || !rx_queue_.init()) return Status::error;
-        auto status = uart::detail::initThread();
+        auto status = uart::detail::initThread(LogicalId, &process);
         if (status != Status::ok) return status;
         status = Backend::bindRxCompleteHandler(&handleReceive);
         if (status != Status::ok) return status;
