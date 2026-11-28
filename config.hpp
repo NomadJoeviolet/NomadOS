@@ -11,9 +11,9 @@
 #define NOMADOS_STARTUP_MAX_THREADS 16
 #endif
 
-// 字节数；按当前 O0/O2 构造及初始化调用链缩减，实际峰值仍须上板检查。
+// 启动编排线程（bootstrap）栈字节数；MSP 承担时钟初始化，此处覆盖外设初始化与全局构造并保留 O0 余量。
 #ifndef NOMADOS_STARTUP_STACK_BYTES
-#define NOMADOS_STARTUP_STACK_BYTES 4096
+#define NOMADOS_STARTUP_STACK_BYTES 2048
 #endif
 
 // 板级已生成外设的默认可用掩码回退值；未接入自动探测或宿主测试时缺省为 0u。
@@ -52,7 +52,7 @@
 
 // 共享通信任务的栈基数（字节），工程可统一覆盖。
 #ifndef NOMADOS_FDCAN_THREAD_STACK_BASE_BYTES
-#define NOMADOS_FDCAN_THREAD_STACK_BASE_BYTES 1536
+#define NOMADOS_FDCAN_THREAD_STACK_BASE_BYTES 1024
 #endif
 
 // 1：经典 CAN 使用 RX/TX 队列与共享线程；0：仅 TX 队列，接收与发送补投在中断内执行。
@@ -71,7 +71,7 @@
 
 // 共享经典 CAN 通信任务的栈基数（字节），工程可统一覆盖。
 #ifndef NOMADOS_CAN_THREAD_STACK_BASE_BYTES
-#define NOMADOS_CAN_THREAD_STACK_BASE_BYTES 1536
+#define NOMADOS_CAN_THREAD_STACK_BASE_BYTES 1024
 #endif
 
 // UART 逻辑端口位掩码：bit n 表示 UARTn（n = 1..12）；默认托管板级已生成的全部实例。
@@ -80,9 +80,9 @@
 #define NOMADOS_UART_RUNTIME_MASK BSP_UART_AVAILABLE_MASK
 #endif
 
-// 单个共享 UART 线程；解析器和订阅者决定最深调用链，容量须上板确认。
+// 单个共享 UART 线程栈基数（字节；H723 实测峰值 476 B，保留 2 倍以上余量），重度订阅者可在工程中覆盖。
 #ifndef NOMADOS_UART_THREAD_STACK_BASE_BYTES
-#define NOMADOS_UART_THREAD_STACK_BASE_BYTES 2048
+#define NOMADOS_UART_THREAD_STACK_BASE_BYTES 1024
 #endif
 
 // I2C 主机逻辑端口位掩码：bit n 表示 I2Cn（n = 1..6）；默认托管板级已生成的全部实例。

@@ -59,6 +59,10 @@ NomadOS/
 | `NOMADOS_USRT_RUNTIME_MASK` | `BSP_USRT_AVAILABLE_MASK` | 允许受管的 `os::Usrt<n>` 位掩码（`1u << n`，`n = 1..12`） |
 | `NOMADOS_CAN_RUNTIME_MASK` | `BSP_CAN_AVAILABLE_MASK` | 允许受管的经典 `os::Can<n>` 位掩码（`1u << n`，`n = 1..3`） |
 | `NOMADOS_FDCAN_RUNTIME_MASK` | `BSP_FDCAN_AVAILABLE_MASK` | 允许受管的 `os::Fdcan<n>` 位掩码（`1u << n`，`n = 1..3`） |
+| `NOMADOS_STARTUP_STACK_BYTES` | `2048` | 分阶段启动编排线程（`startup`）静态栈字节数 |
+| `NOMADOS_UART_THREAD_STACK_BASE_BYTES` | `1024` | 共享 `UartTask` 静态栈字节数（H723 全模式实测峰值 476 B） |
+| `NOMADOS_FDCAN_THREAD_STACK_BASE_BYTES` | `1024` | 队列版共享 `FdcanTask` 静态栈字节数 |
+| `NOMADOS_CAN_THREAD_STACK_BASE_BYTES` | `1024` | 队列版共享 `CanTask` 静态栈字节数 |
 | `NOMADOS_STARTUP_MAX_THREADS` | `16` | 启动期间最多暂挂的工作线程数量 |
 
 定向覆盖示例（在 `App/CMakeLists.txt` 中按需使用）：

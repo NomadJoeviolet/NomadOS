@@ -41,7 +41,7 @@ void nomadosRtosAssert(const char *file, int line);
 #define configTICK_TYPE_WIDTH_IN_BITS             TICK_TYPE_WIDTH_32_BITS
 #define configMAX_PRIORITIES                      56
 #define configUSE_PORT_OPTIMISED_TASK_SELECTION   0
-#define configMINIMAL_STACK_SIZE                  256U
+#define configMINIMAL_STACK_SIZE                  128U
 #define configMAX_TASK_NAME_LEN                   64
 #define configSUPPORT_STATIC_ALLOCATION           1
 #define configSUPPORT_DYNAMIC_ALLOCATION          1
@@ -60,7 +60,7 @@ void nomadosRtosAssert(const char *file, int line);
 #define configUSE_TIMERS                          1
 #define configTIMER_TASK_PRIORITY                 2
 #define configTIMER_QUEUE_LENGTH                  10
-#define configTIMER_TASK_STACK_DEPTH              256U
+#define configTIMER_TASK_STACK_DEPTH              192U
 
 #define INCLUDE_vTaskPrioritySet                  1
 #define INCLUDE_uxTaskPriorityGet                 1

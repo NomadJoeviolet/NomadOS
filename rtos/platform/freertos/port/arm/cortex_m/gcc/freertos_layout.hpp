@@ -25,7 +25,7 @@ inline constexpr std::size_t taskAlign = 4;
 
 using StackWord = std::uint32_t;
 inline constexpr std::size_t stackAlignment = 8;
-inline constexpr std::size_t minimalStackDepth = 256;
+inline constexpr std::size_t minimalStackDepth = 128;
 inline constexpr std::size_t maxStackDepth = std::numeric_limits<std::uint32_t>::max();
 using CriticalMask = std::uint32_t;
 } // namespace os::rtos::platform::freertos::layout
