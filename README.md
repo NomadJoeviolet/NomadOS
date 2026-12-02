@@ -41,6 +41,25 @@ NomadOS/
 4. `InitEnv`（`CREATE_THREAD_STATIC` 在此创建任务并立即暂挂登记）-> `InitPostEnv` -> `InitLate`（完成队列、信号订阅与外设启动）；
 5. 统一唤醒放行所有已登记的工作线程，`startup` 线程自销毁退出，避免高优先级任务在其他模块尚未完成 `InitLate` 时提前抢占运行。
 
+## 线程优先级
+
+`os::rtos::thread::Priority` 提供八个基础档位和六个功能别名。下表从高到低排列，数值为当前 FreeRTOS 后端的映射值，枚举自身的整数值不代表内核优先级。
+
+| 基础档位 | FreeRTOS 优先级 | 功能别名 | 典型职责 |
+|---|---:|---|---|
+| `realtime` | 48 | `REALTIME` | 时限最紧、执行时间受控的关键任务 |
+| `aboveHigh` | 44 | `COMM` | 通信接收、拼帧和快速分发 |
+| `high` | 40 | `CONTROL` | 周期控制、执行器控制 |
+| `belowHigh` | 36 | — | 控制与规划之间的通用任务 |
+| `aboveNormal` | 32 | `PLANNING` | 状态机、行为规划、任务规划 |
+| `normal` | 24 | — | 普通业务任务，`Config` 默认档位 |
+| `belowNormal` | 16 | `LOG` | 日志整理、诊断记录 |
+| `low` | 8 | `BACKGROUND` | 后台维护、低紧迫性统计 |
+
+功能别名可直接传入线程配置，例如 `.priority = os::rtos::thread::Priority::PLANNING`，与 `aboveNormal` 等价。功能优先级顺序为 `REALTIME > COMM > CONTROL > PLANNING > LOG > BACKGROUND`；`REALTIME` 是调度档位名称，本身不保证任务满足截止时间。
+
+`UartTask` 和队列版本的 `FdcanTask` 使用 `REALTIME`（48），队列版本的 `CanTask` 使用 `COMM`（44）。这些线程同步执行的 Signal 订阅回调也在各自工作线程的优先级下运行，应尽快完成；耗时的控制计算、规划或日志操作应投递给对应业务线程。CAN / FDCAN 的中断直通路径不受线程优先级标签影响。
+
 ## 核心接口示例
 
 ### 1. 静态线程、消息队列与周期调度

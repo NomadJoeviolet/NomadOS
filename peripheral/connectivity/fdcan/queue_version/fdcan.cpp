@@ -49,7 +49,7 @@ Status initThread(std::size_t id, StepFn step) noexcept {
     if (workerStarted) return Status::ok;
     if (worker == nullptr) worker = ::new (static_cast<void*>(workerStorage)) WorkerThread{};
     if (!workReady.init(1, 0) ||
-        !worker->init({"FdcanTask", os::rtos::thread::Priority::aboveNormal, run, nullptr}) ||
+        !worker->init({"FdcanTask", os::rtos::thread::Priority::REALTIME, run, nullptr}) ||
         !worker->start()) {
         portSteps[id].store(nullptr, std::memory_order_release);
         return Status::error;

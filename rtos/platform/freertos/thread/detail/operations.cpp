@@ -25,8 +25,12 @@ int priorityValue(os::rtos::thread::Priority priority) noexcept {
         return 24;
     case os::rtos::thread::Priority::aboveNormal:
         return 32;
+    case os::rtos::thread::Priority::belowHigh:
+        return 36;
     case os::rtos::thread::Priority::high:
         return 40;
+    case os::rtos::thread::Priority::aboveHigh:
+        return 44;
     case os::rtos::thread::Priority::realtime:
         return 48;
     }
