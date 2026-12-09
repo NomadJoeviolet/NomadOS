@@ -29,13 +29,13 @@ namespace os {
 // 队列线程版：每端口独立静态 RX 队列与 TX 环形缓冲，由共享通信任务分发 onReceive 与补投 TX；onError 在 ISR 同步执行。
 template <std::size_t LogicalId>
 class Fdcan {
+    static_assert((NOMADOS_FDCAN_RUNTIME_MASK & ~0xFu) == 0u,
+                  "NOMADOS_FDCAN_RUNTIME_MASK selects logical FDCAN ports 0..3");
+    static_assert(LogicalId <= 3 && ((NOMADOS_FDCAN_RUNTIME_MASK >> LogicalId) & 1u) != 0u,
+                  "Fdcan runtime is disabled for this logical port");
     using Backend = typename bsp::FdcanPortTraits<LogicalId>::Backend;
     static_assert(bsp::fdcan::FdcanConfigurationBackend<Backend>, "Fdcan requires an FDCAN backend");
     using Owner = peripheral::common::ResourceOwner<Backend::physical_resource>;
-    static_assert((NOMADOS_FDCAN_RUNTIME_MASK & ~0xFu) == 0u,
-                  "NOMADOS_FDCAN_RUNTIME_MASK selects logical FDCAN ports 0..3");
-    static constexpr bool runtimeEnabled = LogicalId <= 3 &&
-        ((NOMADOS_FDCAN_RUNTIME_MASK >> LogicalId) & 1u) != 0u;
 
 public:
     using Status = fdcan::Status;
@@ -52,9 +52,8 @@ public:
     Fdcan() = delete;
 
     [[nodiscard]] static Status init() noexcept {
-        static_assert(runtimeEnabled, "Fdcan runtime is disabled for this logical port");
         if (ready_) return Status::ok;
-        if (Owner::claimed) return Status::error;
+        if (Owner::claimed || !rx_queue_.init()) return Status::error;
         if (const auto st = fdcan::detail::initThread(LogicalId, &process); st != Status::ok) return st;
         if (const auto st = Backend::bindRxFifo0Handler(&onRxFifo0); st != Status::ok) return st;
         if (const auto st = Backend::bindRxFifo1Handler(&onRxFifo1); st != Status::ok) return st;
@@ -65,30 +64,26 @@ public:
     }
 
     [[nodiscard]] static Status readConfig(Configuration& config) noexcept {
-        static_assert(runtimeEnabled, "Fdcan runtime is disabled for this logical port");
         return ready_ ? Backend::readConfig(config) : Status::error;
     }
 
     [[nodiscard]] static Status writeConfig(const Configuration& config) noexcept {
-        static_assert(runtimeEnabled, "Fdcan runtime is disabled for this logical port");
         if (!ready_) return Status::error;
         if (active_.load(std::memory_order_acquire)) return Status::busy;
         return Backend::writeConfig(config);
     }
 
     [[nodiscard]] static Status setFilter(const Filter& filter) noexcept {
-        static_assert(runtimeEnabled, "Fdcan runtime is disabled for this logical port");
         if (!ready_) return Status::error;
         if (active_.load(std::memory_order_acquire)) return Status::busy;
         return Backend::setFilter(filter);
     }
 
     [[nodiscard]] static Status start() noexcept {
-        static_assert(runtimeEnabled, "Fdcan runtime is disabled for this logical port");
         if (!ready_) return Status::error;
-        active_.store(false, std::memory_order_release);
+        if (active_.load(std::memory_order_acquire)) return Status::ok;
         rx_dropped_.store(0u, std::memory_order_relaxed);
-        if (!rx_queue_.init() || !rx_queue_.reset()) return Status::error;
+        if (!rx_queue_.reset()) return Status::error;
         {
             const rtos::CriticalSection guard;
             tx_head_ = 0u;

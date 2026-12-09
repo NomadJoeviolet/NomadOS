@@ -18,13 +18,13 @@ namespace os {
 // 点对点同步时钟串口（USRT 主机）门面：共享 PhysicalResourceKey{Usart, Id} 防同异步角色冲突。
 template<std::size_t LogicalId>
 class Usrt {
+    static_assert((NOMADOS_USRT_RUNTIME_MASK & ~0x1FFFu) == 0u,
+                  "NOMADOS_USRT_RUNTIME_MASK selects logical USRT ports 0..12");
+    static_assert(LogicalId <= 12 && ((NOMADOS_USRT_RUNTIME_MASK >> LogicalId) & 1u) != 0u,
+                  "Usrt runtime is disabled for this logical port");
     using Backend = typename bsp::UsrtPortTraits<LogicalId>::Backend;
     static_assert(bsp::usrt::UsrtBlockingBackend<Backend>, "Usrt requires a USRT blocking backend");
     using Owner = peripheral::common::ResourceOwner<Backend::physical_resource>;
-    static_assert((NOMADOS_USRT_RUNTIME_MASK & ~0x1FFFu) == 0u,
-                  "NOMADOS_USRT_RUNTIME_MASK selects logical USRT ports 0..12");
-    static constexpr bool runtimeEnabled = LogicalId <= 12 &&
-        ((NOMADOS_USRT_RUNTIME_MASK >> LogicalId) & 1u) != 0u;
 
 public:
     using Status = usrt::Status;
@@ -34,7 +34,6 @@ public:
     Usrt() = delete;
 
     [[nodiscard]] static Status init() noexcept {
-        static_assert(runtimeEnabled, "Usrt runtime is disabled for this logical port");
         if (ready_) return Status::ok;
         if (Owner::claimed || !channel_.init(bsp::usrt::UsrtInterruptBackend<Backend>)) return Status::error;
         if constexpr (bsp::usrt::UsrtInterruptBackend<Backend>) {
@@ -46,7 +45,6 @@ public:
     }
 
     [[nodiscard]] static Status readConfig(Configuration& config) noexcept {
-        static_assert(runtimeEnabled, "Usrt runtime is disabled for this logical port");
         if (!ready_) return Status::error;
         peripheral::common::TryLockGuard lock{channel_.mutex};
         if (!lock.ownsLock()) return Status::busy;
@@ -54,10 +52,9 @@ public:
     }
 
     [[nodiscard]] static Status writeConfig(const Configuration& config) noexcept {
-        static_assert(runtimeEnabled, "Usrt runtime is disabled for this logical port");
         if (!ready_) return Status::error;
         peripheral::common::TryLockGuard lock{channel_.mutex};
-        if (!lock.ownsLock() || Backend::busy()) return Status::busy;
+        if (!lock.ownsLock()) return Status::busy;
         return Backend::writeConfig(config);
     }
 
@@ -111,7 +108,6 @@ private:
 
     template<TransferMode Mode, std::integral Rep, class Op>
     [[nodiscard]] static Status dispatch(bool valid, units::time::milliseconds<Rep> timeout, Op&& op) noexcept {
-        static_assert(runtimeEnabled, "Usrt runtime is disabled for this logical port");
         const bool ok = ready_ && valid;
         if constexpr (Mode == TransferMode::blocking) {
             return channel_.runBlocking(ok, timeout, [&](std::uint32_t ms) noexcept { return op(ms); });

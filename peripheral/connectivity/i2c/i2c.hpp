@@ -18,13 +18,13 @@ namespace os {
 // 主机模式同步 I2C 门面，按物理控制器串行化传输并统一管理超时预算。
 template <std::size_t LogicalId>
 class I2c {
+    static_assert((NOMADOS_I2C_RUNTIME_MASK & ~0x7Fu) == 0u,
+                  "NOMADOS_I2C_RUNTIME_MASK selects logical I2C ports 0..6");
+    static_assert(LogicalId <= 6 && ((NOMADOS_I2C_RUNTIME_MASK >> LogicalId) & 1u) != 0u,
+                  "I2c runtime is disabled for this logical port");
     using Backend = typename bsp::I2cPortTraits<LogicalId>::Backend;
     static_assert(bsp::i2c::I2cBlockingBackend<Backend>, "I2c requires an I2C blocking backend");
     using Owner = peripheral::common::ResourceOwner<Backend::physical_resource>;
-    static_assert((NOMADOS_I2C_RUNTIME_MASK & ~0x7Fu) == 0u,
-                  "NOMADOS_I2C_RUNTIME_MASK selects logical I2C ports 0..6");
-    static constexpr bool runtimeEnabled = LogicalId <= 6 &&
-        ((NOMADOS_I2C_RUNTIME_MASK >> LogicalId) & 1u) != 0u;
 
 public:
     using Status = i2c::Status;
@@ -37,7 +37,6 @@ public:
     I2c() = delete;
 
     [[nodiscard]] static Status init() noexcept {
-        static_assert(runtimeEnabled, "I2c runtime is disabled for this logical port");
         if (ready_) return Status::ok;
         if (Owner::claimed || !channel_.init(bsp::i2c::I2cInterruptBackend<Backend>)) return Status::error;
         if constexpr (bsp::i2c::I2cInterruptBackend<Backend>) {
@@ -49,7 +48,6 @@ public:
     }
 
     [[nodiscard]] static Status readConfig(Configuration& config) noexcept {
-        static_assert(runtimeEnabled, "I2c runtime is disabled for this logical port");
         if (!ready_) return Status::error;
         peripheral::common::TryLockGuard lock{channel_.mutex};
         if (!lock.ownsLock()) return Status::busy;
@@ -57,17 +55,15 @@ public:
     }
 
     [[nodiscard]] static Status writeConfig(const Configuration& config) noexcept {
-        static_assert(runtimeEnabled, "I2c runtime is disabled for this logical port");
         if (!ready_) return Status::error;
         peripheral::common::TryLockGuard lock{channel_.mutex};
-        if (!lock.ownsLock() || Backend::busy()) return Status::busy;
+        if (!lock.ownsLock()) return Status::busy;
         return Backend::writeConfig(config);
     }
 
     template <std::integral Rep>
     [[nodiscard]] static Status probe(Address address, units::time::milliseconds<Rep> timeout,
                                       std::uint32_t trials = 1) noexcept {
-        static_assert(runtimeEnabled, "I2c runtime is disabled for this logical port");
         return channel_.runBlocking(ready_, timeout,
             [&](std::uint32_t ms) noexcept { return Backend::probeBlocking(address, trials, ms); });
     }
@@ -159,7 +155,6 @@ private:
 
     template <TransferMode Mode, std::integral Rep, class Op>
     [[nodiscard]] static Status dispatch(bool valid, units::time::milliseconds<Rep> timeout, Op&& op) noexcept {
-        static_assert(runtimeEnabled, "I2c runtime is disabled for this logical port");
         const bool ok = ready_ && valid;
         if constexpr (Mode == TransferMode::blocking) {
             return channel_.runBlocking(ok, timeout, [&](std::uint32_t ms) noexcept { return op(ms); });

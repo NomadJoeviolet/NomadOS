@@ -23,13 +23,13 @@ namespace os {
 // 中断直驱版：保留轻量 TX 环形缓冲，不创建通信线程；RX 与错误 Signal 在 ISR 中同步分发。
 template <std::size_t LogicalId>
 class Can {
+    static_assert((NOMADOS_CAN_RUNTIME_MASK & ~0xFu) == 0u,
+                  "NOMADOS_CAN_RUNTIME_MASK selects logical CAN ports 0..3");
+    static_assert(LogicalId <= 3 && ((NOMADOS_CAN_RUNTIME_MASK >> LogicalId) & 1u) != 0u,
+                  "Can runtime is disabled for this logical port");
     using Backend = typename bsp::CanPortTraits<LogicalId>::Backend;
     static_assert(bsp::can::CanConfigurationBackend<Backend>, "Can requires a CAN backend");
     using Owner = peripheral::common::ResourceOwner<Backend::physical_resource>;
-    static_assert((NOMADOS_CAN_RUNTIME_MASK & ~0xFu) == 0u,
-                  "NOMADOS_CAN_RUNTIME_MASK selects logical CAN ports 0..3");
-    static constexpr bool runtimeEnabled = LogicalId <= 3 &&
-        ((NOMADOS_CAN_RUNTIME_MASK >> LogicalId) & 1u) != 0u;
 
 public:
     using Status = can::Status;
@@ -46,7 +46,6 @@ public:
     Can() = delete;
 
     [[nodiscard]] static Status init() noexcept {
-        static_assert(runtimeEnabled, "Can runtime is disabled for this logical port");
         if (ready_) return Status::ok;
         if (Owner::claimed) return Status::error;
         if (const auto st = Backend::bindRxFifo0Handler(&onRxFifo0); st != Status::ok) return st;
@@ -58,12 +57,10 @@ public:
     }
 
     [[nodiscard]] static Status readConfig(Configuration& config) noexcept {
-        static_assert(runtimeEnabled, "Can runtime is disabled for this logical port");
         return ready_ ? Backend::readConfig(config) : Status::error;
     }
 
     [[nodiscard]] static Status writeConfig(const Configuration& config) noexcept {
-        static_assert(runtimeEnabled, "Can runtime is disabled for this logical port");
         if (!ready_) return Status::error;
         {
             const rtos::CriticalSection guard;
@@ -73,7 +70,6 @@ public:
     }
 
     [[nodiscard]] static Status setFilter(const Filter& filter) noexcept {
-        static_assert(runtimeEnabled, "Can runtime is disabled for this logical port");
         if (!ready_) return Status::error;
         {
             const rtos::CriticalSection guard;
@@ -83,11 +79,10 @@ public:
     }
 
     [[nodiscard]] static Status start() noexcept {
-        static_assert(runtimeEnabled, "Can runtime is disabled for this logical port");
         if (!ready_) return Status::error;
         {
             const rtos::CriticalSection guard;
-            started_ = false;
+            if (started_) return Status::ok;
             tx_head_ = 0u;
             tx_count_ = 0u;
         }

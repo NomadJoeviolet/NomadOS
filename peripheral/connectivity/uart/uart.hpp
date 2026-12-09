@@ -31,13 +31,13 @@ namespace os {
 // 读写分离锁：rx_mutex_ 保护接收生命周期与后台拼帧；tx_channel_ 串行化发送（可在接收回调内调用 transmit）。
 template<std::size_t LogicalId>
 class Uart {
+    static_assert((NOMADOS_UART_RUNTIME_MASK & ~0x1FFFu) == 0u,
+                  "NOMADOS_UART_RUNTIME_MASK selects logical UART ports 0..12");
+    static_assert(LogicalId <= 12 && ((NOMADOS_UART_RUNTIME_MASK >> LogicalId) & 1u) != 0u,
+                  "Uart runtime is disabled for this logical port");
     using Backend = typename bsp::UartPortTraits<LogicalId>::Backend;
     static_assert(bsp::uart::UartBlockingBackend<Backend>, "Uart requires a UART blocking backend");
     using Owner = peripheral::common::ResourceOwner<Backend::physical_resource>;
-    static_assert((NOMADOS_UART_RUNTIME_MASK & ~0x1FFFu) == 0u,
-                  "NOMADOS_UART_RUNTIME_MASK selects logical UART ports 0..12");
-    static constexpr bool runtimeEnabled = LogicalId <= 12 &&
-        ((NOMADOS_UART_RUNTIME_MASK >> LogicalId) & 1u) != 0u;
 
 public:
     using Status = uart::Status;
@@ -51,7 +51,6 @@ public:
     Uart() = delete;
 
     [[nodiscard]] static Status init() noexcept {
-        static_assert(runtimeEnabled, "Uart runtime is disabled for this logical port");
         if (ready_) return Status::ok;
         if (Owner::claimed || !rx_mutex_.init() ||
             !tx_channel_.init(bsp::uart::UartInterruptBackend<Backend>)) return Status::error;
@@ -67,7 +66,6 @@ public:
     }
 
     [[nodiscard]] static Status readConfig(Configuration& config) noexcept {
-        static_assert(runtimeEnabled, "Uart runtime is disabled for this logical port");
         if (!ready_) return Status::error;
         peripheral::common::TryLockGuard rx_lock{rx_mutex_};
         if (!rx_lock.ownsLock()) return Status::busy;
@@ -75,7 +73,6 @@ public:
     }
 
     [[nodiscard]] static Status writeConfig(const Configuration& config) noexcept {
-        static_assert(runtimeEnabled, "Uart runtime is disabled for this logical port");
         if (!ready_) return Status::error;
         peripheral::common::TryLockGuard rx_lock{rx_mutex_};
         if (!rx_lock.ownsLock()) return Status::busy;
@@ -88,7 +85,6 @@ public:
     template<TransferMode Mode = TransferMode::dma>
         requires (Mode == TransferMode::dma || Mode == TransferMode::interrupt)
     [[nodiscard]] static Status start(const uart::ReceiveConfig& config) noexcept {
-        static_assert(runtimeEnabled, "Uart runtime is disabled for this logical port");
         checkAsync<Mode>();
         if (!ready_ || !uart::detail::validReceiveConfig(config)) return Status::error;
         if constexpr (Mode == TransferMode::interrupt &&
@@ -143,7 +139,6 @@ public:
         requires (Mode == TransferMode::blocking || Mode == TransferMode::interrupt || Mode == TransferMode::dma)
     [[nodiscard]] static Status transmit(std::span<const std::uint8_t> data,
                                          units::time::milliseconds<Rep> timeout) noexcept {
-        static_assert(runtimeEnabled, "Uart runtime is disabled for this logical port");
         const auto n = static_cast<std::uint16_t>(data.size());
         const bool ok = ready_ && !data.empty() && data.size() <= max_transfer_size;
         if constexpr (Mode == TransferMode::blocking) {

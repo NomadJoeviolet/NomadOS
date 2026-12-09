@@ -19,13 +19,13 @@ namespace os {
 // 每次传输持有控制器锁与可选片选，直至完成或中止。
 template<std::size_t LogicalId>
 class Spi {
+    static_assert((NOMADOS_SPI_RUNTIME_MASK & ~0x7Fu) == 0u,
+                  "NOMADOS_SPI_RUNTIME_MASK selects logical SPI ports 0..6");
+    static_assert(LogicalId <= 6 && ((NOMADOS_SPI_RUNTIME_MASK >> LogicalId) & 1u) != 0u,
+                  "Spi runtime is disabled for this logical port");
     using Backend = typename bsp::SpiPortTraits<LogicalId>::Backend;
     static_assert(bsp::spi::SpiBlockingBackend<Backend>, "Spi requires an SPI blocking backend");
     using Owner = peripheral::common::ResourceOwner<Backend::physical_resource>;
-    static_assert((NOMADOS_SPI_RUNTIME_MASK & ~0x7Fu) == 0u,
-                  "NOMADOS_SPI_RUNTIME_MASK selects logical SPI ports 0..6");
-    static constexpr bool runtimeEnabled = LogicalId <= 6 &&
-        ((NOMADOS_SPI_RUNTIME_MASK >> LogicalId) & 1u) != 0u;
 
 public:
     using Status = spi::Status;
@@ -35,7 +35,6 @@ public:
     Spi() = delete;
 
     [[nodiscard]] static Status init() noexcept {
-        static_assert(runtimeEnabled, "Spi runtime is disabled for this logical port");
         if (ready_) return Status::ok;
         if (Owner::claimed || !channel_.init(bsp::spi::SpiInterruptBackend<Backend>)) return Status::error;
         if constexpr (bsp::spi::SpiInterruptBackend<Backend>) {
@@ -47,7 +46,6 @@ public:
     }
 
     [[nodiscard]] static Status readConfig(Configuration& config) noexcept {
-        static_assert(runtimeEnabled, "Spi runtime is disabled for this logical port");
         if (!ready_) return Status::error;
         peripheral::common::TryLockGuard lock{channel_.mutex};
         if (!lock.ownsLock()) return Status::busy;
@@ -55,10 +53,9 @@ public:
     }
 
     [[nodiscard]] static Status writeConfig(const Configuration& config) noexcept {
-        static_assert(runtimeEnabled, "Spi runtime is disabled for this logical port");
         if (!ready_) return Status::error;
         peripheral::common::TryLockGuard lock{channel_.mutex};
-        if (!lock.ownsLock() || Backend::busy()) return Status::busy;
+        if (!lock.ownsLock()) return Status::busy;
         return Backend::writeConfig(config);
     }
 
@@ -135,7 +132,6 @@ private:
     template<TransferMode Mode, std::integral Rep, spi::CsPolicy Cs, class Op>
     [[nodiscard]] static Status dispatch(bool valid, units::time::milliseconds<Rep> timeout,
                                          Cs& cs, Op&& op) noexcept {
-        static_assert(runtimeEnabled, "Spi runtime is disabled for this logical port");
         const bool ok = ready_ && valid;
         if constexpr (Mode == TransferMode::blocking) {
             return channel_.runBlocking(ok, timeout, [&](std::uint32_t ms) noexcept { return op(ms); }, csScope(cs));
