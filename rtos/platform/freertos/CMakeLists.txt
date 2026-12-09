@@ -22,20 +22,17 @@ endif()
 # Keep the selected implementation inventory explicit. CPU ports are selected
 # separately; a new source must be assigned to a resource or shared helper.
 add_library(nomados_rtos OBJECT
-    "${nomados_root}/rtos/kernel/kernel.cpp"
-    common/execution_context.cpp
     common/critical_guard.cpp
-    thread/detail/operations.cpp
-    thread/detail/actions.cpp
-    kernel/detail/scheduler.cpp
-    kernel/detail/startup_registry.cpp
-    kernel/detail/hooks.c
-    mutex/detail/mutex.cpp
-    message_queue/detail/message_queue.cpp
-    semaphore/detail/semaphore.cpp
-    event_group/detail/event_group.cpp
-    timer/detail/timer.cpp
-    clock/detail/clock.cpp
+    thread/operations.cpp
+    thread/actions.cpp
+    kernel/scheduler.cpp
+    kernel/startup_registry.cpp
+    mutex/mutex.cpp
+    message_queue/message_queue.cpp
+    semaphore/semaphore.cpp
+    event_group/event_group.cpp
+    timer/timer.cpp
+    clock/clock.cpp
     ${NOMADOS_RTOS_PORT_SOURCES})
 
 target_include_directories(nomados_rtos PUBLIC
@@ -44,20 +41,15 @@ target_include_directories(nomados_rtos PUBLIC
     "${NOMADOS_RTOS_LAYOUT_DIR}")
 
 target_compile_definitions(nomados_rtos PUBLIC
-    NOMADOS_RTOS_DYNAMIC_THREADS=${NOMADOS_RTOS_DYNAMIC_VALUE}
-    NOMADOS_RTOS_STATIC_STACK_CAPACITY_BYTES=${NOMADOS_RTOS_STATIC_STACK_CAPACITY_BYTES})
+    NOMADOS_RTOS_DYNAMIC_THREADS=${NOMADOS_RTOS_DYNAMIC_VALUE})
 target_link_libraries(nomados_rtos PUBLIC units::units PRIVATE freertos_config freertos_kernel)
 
-if(NOMADOS_RTOS_LIFECYCLE_PROBE)
-    set(probe "${repository_root}/tools/rtos_thread_tests/probe.cpp")
-    if(NOT EXISTS "${probe}")
-        message(FATAL_ERROR "Lifecycle probe source is missing: ${probe}")
-    endif()
-    target_sources(nomados_rtos PRIVATE "${probe}")
-    # Keep a debugger-callable entry in an otherwise unreferenced probe object.
-    target_link_options(nomados_rtos INTERFACE "LINKER:--undefined=nomadosRtosLifecycleProbe")
+if(DEFINED FREERTOS_HEAP)
+    set(nomados_freertos_heap_label "heap_${FREERTOS_HEAP}")
+else()
+    set(nomados_freertos_heap_label "heap_none")
 endif()
-message(STATUS "[NomadOS] RTOS=freertos | ${FREERTOS_PORT} | heap_${FREERTOS_HEAP}="
+message(STATUS "[NomadOS] RTOS=freertos | ${FREERTOS_PORT} | ${nomados_freertos_heap_label}="
     "${NOMADOS_RTOS_EFFECTIVE_HEAP_BYTES} bytes | dynamic threads=${NOMADOS_RTOS_DYNAMIC_VALUE}")
 
 # 链接产物检查：ELF 变化时执行一次。

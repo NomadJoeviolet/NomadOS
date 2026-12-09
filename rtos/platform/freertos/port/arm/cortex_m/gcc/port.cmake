@@ -68,4 +68,8 @@ set(NOMADOS_RTOS_PORT_SOURCES
 set(NOMADOS_RTOS_REQUIRED_HANDLERS "SVC_Handler;PendSV_Handler;SysTick_Handler")
 
 set(FREERTOS_PORT "${nomados_freertos_port}" CACHE STRING "Selected native FreeRTOS port" FORCE)
-set(FREERTOS_HEAP "4" CACHE STRING "Selected native FreeRTOS heap" FORCE)
+if(NOMADOS_RTOS_DYNAMIC_THREADS)
+    set(FREERTOS_HEAP "4" CACHE STRING "Selected native FreeRTOS heap" FORCE)
+else()
+    unset(FREERTOS_HEAP CACHE)
+endif()

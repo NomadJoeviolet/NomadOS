@@ -22,14 +22,13 @@ class Spi {
     using Backend = typename bsp::SpiPortTraits<LogicalId>::Backend;
     static_assert(bsp::spi::SpiBlockingBackend<Backend>, "Spi requires an SPI blocking backend");
     using Owner = peripheral::common::ResourceOwner<Backend::physical_resource>;
-    static_assert((NOMADOS_SPI_RUNTIME_MASK & ~0x7Eu) == 0u,
-                  "NOMADOS_SPI_RUNTIME_MASK selects logical SPI ports 1..6");
-    static constexpr bool runtimeEnabled = LogicalId >= 1 && LogicalId <= 6 &&
+    static_assert((NOMADOS_SPI_RUNTIME_MASK & ~0x7Fu) == 0u,
+                  "NOMADOS_SPI_RUNTIME_MASK selects logical SPI ports 0..6");
+    static constexpr bool runtimeEnabled = LogicalId <= 6 &&
         ((NOMADOS_SPI_RUNTIME_MASK >> LogicalId) & 1u) != 0u;
 
 public:
     using Status = spi::Status;
-    using Configuration = spi::Config;
     using TransferMode = spi::TransferMode;
     static constexpr std::size_t max_transfer_size = Backend::max_transfer_size;
     Spi() = delete;
@@ -45,8 +44,6 @@ public:
         Owner::claimed = ready_ = true;
         return Status::ok;
     }
-
-    [[nodiscard]] static Status readConfig(Configuration& config) noexcept { return Backend::readConfig(config); }
 
     template<TransferMode Mode = TransferMode::blocking, spi::TxBuffer Tx, std::integral Rep,
              spi::CsPolicy Cs = spi::NullCsPolicy>

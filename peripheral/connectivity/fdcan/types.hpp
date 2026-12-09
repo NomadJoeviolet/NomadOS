@@ -15,15 +15,12 @@ struct Error {
     Status status{Status::error};
     ErrorFlags flags{ErrorFlags::none};
 };
-using Config = bsp::fdcan::Config;
+
 using IdType = bsp::fdcan::IdType;
 using FrameType = bsp::fdcan::FrameType;
 using FrameFormat = bsp::fdcan::FrameFormat;
 using FrameHeader = bsp::fdcan::FrameHeader;
 using RxLocation = bsp::fdcan::RxLocation;
-using BitTiming = bsp::fdcan::BitTiming;
-using Timing = bsp::fdcan::Timing;
-using FilterType = bsp::fdcan::FilterType;
 using bsp::fdcan::isValidFdcanFrame;
 
 struct RxFrame {

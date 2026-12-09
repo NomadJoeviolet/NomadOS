@@ -21,9 +21,3 @@
 static_assert(NOMADOS_RTOS_CPU_CORES == 1, "This port requires single-core reclamation");
 
 extern "C" std::uint32_t nomadosRtosCpuClockHz(void) { return bsp::Cpu::clockHz(); }
-
-namespace os::rtos::platform::freertos::common {
-bool interruptsMasked() noexcept {
-    return bsp::Cpu::interruptsMasked();
-}
-} // namespace os::rtos::platform::freertos::common

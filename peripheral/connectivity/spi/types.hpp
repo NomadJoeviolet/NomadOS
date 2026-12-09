@@ -14,17 +14,9 @@ namespace os::spi {
 
 using Status = bsp::Status;
 using bsp::TransferMode;
-using bsp::spi::BitOrder;
-using bsp::spi::ClockPhase;
-using bsp::spi::ClockPolarity;
-using bsp::spi::Config;
-using bsp::spi::Direction;
 using bsp::spi::ErrorFlags;
 using bsp::spi::Frame;
 using bsp::spi::FrameSize;
-using bsp::spi::NssMode;
-using bsp::spi::Role;
-using bsp::spi::SpeedSource;
 
 template<class P>
 concept CsPolicy = requires(P& policy, bool active) {

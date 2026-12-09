@@ -1,8 +1,8 @@
-#include "NomadOS/rtos/platform/freertos/kernel/detail/startup_registry.hpp"
+#include "NomadOS/rtos/platform/freertos/kernel/startup_registry.hpp"
 #include "NomadOS/config.hpp"
 #include <cstddef>
 
-namespace os::rtos::platform::freertos::kernel::detail {
+namespace os::rtos::platform::freertos::kernel {
 namespace {
 TaskHandle_t pending[NOMADOS_STARTUP_MAX_THREADS]{};
 std::size_t count{};
@@ -10,6 +10,7 @@ bool collecting{};
 TaskHandle_t bootstrap{};
 static_assert(NOMADOS_STARTUP_MAX_THREADS > 0);
 } // namespace
+
 void beginStartup(TaskHandle_t creator) noexcept {
     bootstrap = creator;
     collecting = true;
@@ -22,7 +23,7 @@ bool admitWorker() noexcept {
 void registerWorker(TaskHandle_t handle) noexcept {
     if (!collecting)
         return;
-    // Bootstrap priority 55 prevents execution before suspension and publication.
+    // Bootstrap runs at (configMAX_PRIORITIES - 1), above all worker threads.
     vTaskSuspend(handle);
     pending[count++] = handle;
 }
@@ -45,4 +46,4 @@ void releaseStartupThreads() noexcept {
         vTaskResume(pending[index]);
     count = 0;
 }
-} // namespace os::rtos::platform::freertos::kernel::detail
+} // namespace os::rtos::platform::freertos::kernel

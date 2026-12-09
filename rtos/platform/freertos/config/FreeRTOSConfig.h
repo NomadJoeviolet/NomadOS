@@ -39,26 +39,28 @@ void nomadosRtosAssert(const char *file, int line);
 #define configCPU_CLOCK_HZ                       (nomadosRtosCpuClockHz())
 #define configTICK_RATE_HZ                        1000U
 #define configTICK_TYPE_WIDTH_IN_BITS             TICK_TYPE_WIDTH_32_BITS
-#define configMAX_PRIORITIES                      56
-#define configUSE_PORT_OPTIMISED_TASK_SELECTION   0
+#define configMAX_PRIORITIES                      16
+#define configUSE_PORT_OPTIMISED_TASK_SELECTION   NOMADOS_RTOS_HAS_BASEPRI
 #define configMINIMAL_STACK_SIZE                  128U
-#define configMAX_TASK_NAME_LEN                   64
+#define configMAX_TASK_NAME_LEN                   24
 #define configSUPPORT_STATIC_ALLOCATION           1
-#define configSUPPORT_DYNAMIC_ALLOCATION          1
-#define configKERNEL_PROVIDED_STATIC_MEMORY       0
+#define configSUPPORT_DYNAMIC_ALLOCATION          NOMADOS_RTOS_DYNAMIC_THREADS
+#define configKERNEL_PROVIDED_STATIC_MEMORY       1
+#if NOMADOS_RTOS_DYNAMIC_THREADS
 #define configTOTAL_HEAP_SIZE                     NOMADOS_RTOS_HEAP_BYTES
+#endif
 #define configUSE_IDLE_HOOK                       0
 #define configUSE_TICK_HOOK                       0
 #define configUSE_TRACE_FACILITY                  1
-#define configQUEUE_REGISTRY_SIZE                 8
+#define configQUEUE_REGISTRY_SIZE                 0
 #define configUSE_MUTEXES                         1
-#define configUSE_RECURSIVE_MUTEXES               1
+#define configUSE_RECURSIVE_MUTEXES               0
 #define configUSE_COUNTING_SEMAPHORES             1
 #define configUSE_TASK_NOTIFICATIONS              0
 #define configUSE_STREAM_BUFFERS                  0
 #define configUSE_CO_ROUTINES                     0
 #define configUSE_TIMERS                          1
-#define configTIMER_TASK_PRIORITY                 2
+#define configTIMER_TASK_PRIORITY                 (configMAX_PRIORITIES - 2)
 #define configTIMER_QUEUE_LENGTH                  10
 #define configTIMER_TASK_STACK_DEPTH              192U
 

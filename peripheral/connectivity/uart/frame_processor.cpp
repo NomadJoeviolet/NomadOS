@@ -8,31 +8,21 @@ namespace {
 
 bool hasStorage(std::span<std::uint8_t> b) noexcept { return b.data() != nullptr && !b.empty(); }
 
-bool overlaps(std::span<std::uint8_t> a_span, std::span<std::uint8_t> b_span) noexcept {
-    const auto a = reinterpret_cast<std::uintptr_t>(a_span.data());
-    const auto b = reinterpret_cast<std::uintptr_t>(b_span.data());
-    return a <= b ? (b - a < a_span.size()) : (a - b < b_span.size());
-}
-
 } // namespace
 
-bool validReceiveConfig(TransferMode mode, const ReceiveConfig& config) noexcept {
+bool validReceiveConfig(const ReceiveConfig& config) noexcept {
     const auto rx = config.rx_buffer;
     if (!hasStorage(rx) || rx.size() < 2u || (rx.size() % 2u) != 0u || rx.size() > 65534u) return false;
-    // ST HAL 在 IT 空闲接收中忽略 nb_rx_data==0 的 IDLE；single_frame 仅支持循环 DMA。
-    if (mode != TransferMode::dma && config.mode == Mode::single_frame) return false;
     switch (config.mode) {
     case Mode::flow_frame:
         return true;
     case Mode::single_frame:
-        return hasStorage(config.frame_buffer) && !overlaps(rx, config.frame_buffer);
+        return hasStorage(config.frame_buffer);
     case Mode::typed_frame:
         return hasStorage(config.frame_buffer) && hasStorage(config.ring_buffer) &&
-            config.parser != nullptr &&
-            config.ring_buffer.size() >= config.frame_buffer.size() &&
-            config.frame_timeout.raw() > 0 && config.frame_timeout.raw() <= INT32_MAX &&
-            !overlaps(rx, config.frame_buffer) && !overlaps(rx, config.ring_buffer) &&
-            !overlaps(config.frame_buffer, config.ring_buffer);
+               config.parser != nullptr &&
+               config.ring_buffer.size() >= config.frame_buffer.size() &&
+               config.frame_timeout.raw() > 0 && config.frame_timeout.raw() <= INT32_MAX;
     default:
         return false;
     }

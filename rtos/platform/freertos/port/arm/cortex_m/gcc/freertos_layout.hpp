@@ -16,11 +16,11 @@ inline constexpr std::size_t semaphoreBytes = 80;
 inline constexpr std::size_t semaphoreAlign = 4;
 inline constexpr std::size_t queueBytes = 80;
 inline constexpr std::size_t queueAlign = 4;
-inline constexpr std::size_t eventGroupBytes = 32;
+inline constexpr std::size_t eventGroupBytes = NOMADOS_RTOS_DYNAMIC_THREADS ? 32 : 28;
 inline constexpr std::size_t eventGroupAlign = 4;
 inline constexpr std::size_t timerBytes = 44;
 inline constexpr std::size_t timerAlign = 4;
-inline constexpr std::size_t taskBytes = 136;
+inline constexpr std::size_t taskBytes = NOMADOS_RTOS_DYNAMIC_THREADS ? 96 : 92;
 inline constexpr std::size_t taskAlign = 4;
 
 using StackWord = std::uint32_t;

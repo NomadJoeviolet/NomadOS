@@ -28,9 +28,8 @@ concept StaticThreadBackend =
     requires(
         typename Implementation::Storage& storage,
         typename Implementation::StaticControl& control,
-        typename Implementation::template StaticStack<Bytes>& stack, const os::rtos::thread::Config& config,
-        std::size_t bytes
+        typename Implementation::template StaticStack<Bytes>& stack, const os::rtos::thread::Config& config
     ) {
-        { Implementation::initStatic(storage, control, stack, config, bytes) } noexcept -> std::same_as<bool>;
+        { Implementation::initStatic(storage, control, stack, config) } noexcept -> std::same_as<bool>;
     };
 } // namespace os::rtos::interface

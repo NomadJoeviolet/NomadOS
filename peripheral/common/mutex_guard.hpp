@@ -41,17 +41,23 @@ private:
     bool owns_;
 };
 
-template<std::integral Rep>
+template <std::integral Rep>
 [[nodiscard]] constexpr bool toTimeoutMs(units::time::milliseconds<Rep> timeout, std::uint32_t& out) noexcept {
     const auto raw = timeout.raw();
-    if constexpr (std::is_signed_v<Rep>) if (raw < 0) return false;
-    if constexpr (sizeof(Rep) > sizeof(std::uint32_t)) if (raw > static_cast<Rep>(UINT32_MAX)) return false;
+    if constexpr (std::is_signed_v<Rep>) {
+        if (raw <= 0) return false;
+    } else {
+        if (raw == 0) return false;
+    }
+    if constexpr (sizeof(Rep) > sizeof(std::uint32_t)) {
+        if (raw > static_cast<Rep>(UINT32_MAX)) return false;
+    }
     out = static_cast<std::uint32_t>(raw);
     return true;
 }
 
-// 无锁竞争时零时钟采样直通完整预算；有锁竞争时锁等待与硬件传输共享同一超时预算。
-template<std::integral Rep, class Fn>
+// 要求正超时（> 0 ms）；无锁竞争时零时钟采样直通完整预算，有锁竞争时锁等待与硬件传输共享同一超时预算。
+template <std::integral Rep, class Fn>
 [[nodiscard]] bsp::Status withTimedLock(bool ready_and_valid, rtos::Mutex& mutex,
                                         units::time::milliseconds<Rep> timeout, Fn&& fn) noexcept {
     std::uint32_t budget_ms{};
@@ -61,7 +67,6 @@ template<std::integral Rep, class Fn>
         Unlock unlock{mutex};
         return fn(budget_ms);
     }
-    if (budget_ms == 0u) return bsp::Status::busy;
     const auto started_ms = rtos::Clock::nowMs();
     if (!mutex.try_lock_for(units::time::milliseconds<std::uint32_t>{budget_ms})) return bsp::Status::timeout;
     Unlock unlock{mutex};

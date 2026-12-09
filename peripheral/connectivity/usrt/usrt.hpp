@@ -21,14 +21,13 @@ class Usrt {
     using Backend = typename bsp::UsrtPortTraits<LogicalId>::Backend;
     static_assert(bsp::usrt::UsrtBlockingBackend<Backend>, "Usrt requires a USRT blocking backend");
     using Owner = peripheral::common::ResourceOwner<Backend::physical_resource>;
-    static_assert((NOMADOS_USRT_RUNTIME_MASK & ~0x1FFEu) == 0u,
-                  "NOMADOS_USRT_RUNTIME_MASK selects logical USRT ports 1..12");
-    static constexpr bool runtimeEnabled = LogicalId >= 1 && LogicalId <= 12 &&
+    static_assert((NOMADOS_USRT_RUNTIME_MASK & ~0x1FFFu) == 0u,
+                  "NOMADOS_USRT_RUNTIME_MASK selects logical USRT ports 0..12");
+    static constexpr bool runtimeEnabled = LogicalId <= 12 &&
         ((NOMADOS_USRT_RUNTIME_MASK >> LogicalId) & 1u) != 0u;
 
 public:
     using Status = usrt::Status;
-    using Configuration = usrt::Config;
     using TransferMode = usrt::TransferMode;
     static constexpr std::size_t max_transfer_size = Backend::max_transfer_size;
     Usrt() = delete;
@@ -44,8 +43,6 @@ public:
         Owner::claimed = ready_ = true;
         return Status::ok;
     }
-
-    [[nodiscard]] static Status readConfig(Configuration& config) noexcept { return Backend::readConfig(config); }
 
     template<TransferMode Mode = TransferMode::blocking, std::integral Rep>
         requires (Mode == TransferMode::blocking || Mode == TransferMode::interrupt || Mode == TransferMode::dma)

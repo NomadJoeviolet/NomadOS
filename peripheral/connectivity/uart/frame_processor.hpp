@@ -7,7 +7,7 @@
 #include "NomadOS/peripheral/connectivity/uart/types.hpp"
 
 namespace os::uart::detail {
-[[nodiscard]] bool validReceiveConfig(TransferMode mode, const ReceiveConfig& config) noexcept;
+[[nodiscard]] bool validReceiveConfig(const ReceiveConfig& config) noexcept;
 } // namespace os::uart::detail
 
 namespace os::uart {

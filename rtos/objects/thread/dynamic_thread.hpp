@@ -4,7 +4,6 @@
 #include "NomadOS/rtos/objects/thread/types.hpp"
 #include "NomadOS/rtos/interface/backend.hpp"
 #include "NomadOS/rtos/interface/thread/backend_concept.hpp"
-#include "NomadOS/core/diagnostics/panic.hpp"
 #include <rtos_platform.hpp>
 #include <thread/thread_backend.hpp>
 
@@ -26,10 +25,7 @@ template <std::size_t StackBytes = std::dynamic_extent> class DynamicThread fina
     explicit constexpr DynamicThread(std::size_t stackBytes) noexcept
         requires(StackBytes == std::dynamic_extent)
         : stackSize_(stackBytes) {}
-    ~DynamicThread() noexcept {
-        if (!destroy())
-            os::panic("Invalid thread destruction context");
-    }
+    ~DynamicThread() noexcept = default;
     DynamicThread(const DynamicThread&) = delete;
     DynamicThread& operator=(const DynamicThread&) = delete;
     DynamicThread(DynamicThread&&) = delete;

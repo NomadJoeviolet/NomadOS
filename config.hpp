@@ -1,11 +1,5 @@
 #pragma once
 
-// 运行时大小的 StaticThread 对象各自预留的栈容量（字节）。
-// 由构建目标统一覆盖；固定模板大小的 StaticThread<N> 不受此上限限制。
-#ifndef NOMADOS_RTOS_STATIC_STACK_CAPACITY_BYTES
-#define NOMADOS_RTOS_STATIC_STACK_CAPACITY_BYTES 1024
-#endif
-
 // 启动线程在构造函数和 InitLate 全部完成前，最多暂挂这些工作线程。
 #ifndef NOMADOS_STARTUP_MAX_THREADS
 #define NOMADOS_STARTUP_MAX_THREADS 16
@@ -45,14 +39,17 @@
 #error "NOMADOS_FDCAN_QUEUE_VERSION must be 0 or 1"
 #endif
 
-// FDCAN 逻辑端口位掩码：bit n 表示 FDCANn（n = 1..3）；默认托管板级已生成的全部实例。
+// FDCAN 逻辑端口位掩码：bit n 表示 FDCANn（n = 0..3）；默认托管板级已生成的全部实例。
 #ifndef NOMADOS_FDCAN_RUNTIME_MASK
 #define NOMADOS_FDCAN_RUNTIME_MASK BSP_FDCAN_AVAILABLE_MASK
 #endif
 
-// 共享通信任务的栈基数（字节），工程可统一覆盖。
+// 共享通信任务的栈基数（字节）与默认优先级，工程可统一覆盖。
 #ifndef NOMADOS_FDCAN_THREAD_STACK_BASE_BYTES
 #define NOMADOS_FDCAN_THREAD_STACK_BASE_BYTES 1024
+#endif
+#ifndef NOMADOS_FDCAN_THREAD_PRIORITY
+#define NOMADOS_FDCAN_THREAD_PRIORITY ::os::rtos::thread::Priority::COMM
 #endif
 
 // 1：经典 CAN 使用 RX/TX 队列与共享线程；0：仅 TX 队列，接收与发送补投在中断内执行。
@@ -64,38 +61,44 @@
 #error "NOMADOS_CAN_QUEUE_VERSION must be 0 or 1"
 #endif
 
-// 经典 CAN 逻辑端口位掩码：bit n 表示 CANn（n = 1..3）；默认托管板级已生成的全部实例。
+// 经典 CAN 逻辑端口位掩码：bit n 表示 CANn（n = 0..3）；默认托管板级已生成的全部实例。
 #ifndef NOMADOS_CAN_RUNTIME_MASK
 #define NOMADOS_CAN_RUNTIME_MASK BSP_CAN_AVAILABLE_MASK
 #endif
 
-// 共享经典 CAN 通信任务的栈基数（字节），工程可统一覆盖。
+// 共享经典 CAN 通信任务的栈基数（字节）与默认优先级，工程可统一覆盖。
 #ifndef NOMADOS_CAN_THREAD_STACK_BASE_BYTES
 #define NOMADOS_CAN_THREAD_STACK_BASE_BYTES 1024
 #endif
+#ifndef NOMADOS_CAN_THREAD_PRIORITY
+#define NOMADOS_CAN_THREAD_PRIORITY ::os::rtos::thread::Priority::COMM
+#endif
 
-// UART 逻辑端口位掩码：bit n 表示 UARTn（n = 1..12）；默认托管板级已生成的全部实例。
+// UART 逻辑端口位掩码：bit n 表示 UARTn（n = 0..12）；默认托管板级已生成的全部实例。
 // 仅当调用 os::Uart<n>::init() 时才实例化端口对象并注册到共享接收线程。
 #ifndef NOMADOS_UART_RUNTIME_MASK
 #define NOMADOS_UART_RUNTIME_MASK BSP_UART_AVAILABLE_MASK
 #endif
 
-// 单个共享 UART 线程栈基数（字节；H723 实测峰值 476 B，保留 2 倍以上余量），重度订阅者可在工程中覆盖。
+// 单个共享 UART 线程栈基数（字节；H723 实测峰值 476 B，保留 2 倍以上余量）与默认优先级，可在工程中覆盖。
 #ifndef NOMADOS_UART_THREAD_STACK_BASE_BYTES
 #define NOMADOS_UART_THREAD_STACK_BASE_BYTES 1024
 #endif
+#ifndef NOMADOS_UART_THREAD_PRIORITY
+#define NOMADOS_UART_THREAD_PRIORITY ::os::rtos::thread::Priority::COMM
+#endif
 
-// I2C 主机逻辑端口位掩码：bit n 表示 I2Cn（n = 1..6）；默认托管板级已生成的全部实例。
+// I2C 主机逻辑端口位掩码：bit n 表示 I2Cn（n = 0..6）；默认托管板级已生成的全部实例。
 #ifndef NOMADOS_I2C_RUNTIME_MASK
 #define NOMADOS_I2C_RUNTIME_MASK BSP_I2C_AVAILABLE_MASK
 #endif
 
-// SPI 主机逻辑端口位掩码：bit n 表示 SPIn（n = 1..6）；默认托管板级已生成的全部实例。
+// SPI 主机逻辑端口位掩码：bit n 表示 SPIn（n = 0..6）；默认托管板级已生成的全部实例。
 #ifndef NOMADOS_SPI_RUNTIME_MASK
 #define NOMADOS_SPI_RUNTIME_MASK BSP_SPI_AVAILABLE_MASK
 #endif
 
-// USRT 同步主机逻辑端口位掩码：bit n 表示 USRTn（n = 1..12）；默认托管板级已生成的全部实例。
+// USRT 同步主机逻辑端口位掩码：bit n 表示 USRTn（n = 0..12）；默认托管板级已生成的全部实例。
 #ifndef NOMADOS_USRT_RUNTIME_MASK
 #define NOMADOS_USRT_RUNTIME_MASK BSP_USRT_AVAILABLE_MASK
 #endif

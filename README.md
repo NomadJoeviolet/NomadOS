@@ -35,7 +35,7 @@ NomadOS/
 
 `core/startup/main.cpp` 提供全固件唯一的 `main()`，通过链接段 `.nomados_init.*` 按固定顺序推进启动：
 
-1. `InitPreCore` -> `bsp::initCore()` -> 初始化内核并启动最高优先级（`55`）`startup` 线程；
+1. `InitPreCore` -> `bsp::initCore()` -> 初始化内核并启动最高优先级（`15`）`startup` 线程；
 2. `InitPostCore` -> `InitPreDevice` -> `bsp::initPeripherals()`（CubeMX `MX_*_Init`）-> `InitDevice` -> `InitPostDevice` -> `InitPreEnv`；
 3. 执行唯一一次 C++ 全局构造（`__libc_init_array`）；
 4. `InitEnv`（`CREATE_THREAD_STATIC` 在此创建任务并立即暂挂登记）-> `InitPostEnv` -> `InitLate`（完成队列、信号订阅与外设启动）；
@@ -47,18 +47,18 @@ NomadOS/
 
 | 基础档位 | FreeRTOS 优先级 | 功能别名 | 典型职责 |
 |---|---:|---|---|
-| `realtime` | 48 | `REALTIME` | 时限最紧、执行时间受控的关键任务 |
-| `aboveHigh` | 44 | `COMM` | 通信接收、拼帧和快速分发 |
-| `high` | 40 | `CONTROL` | 周期控制、执行器控制 |
-| `belowHigh` | 36 | — | 控制与规划之间的通用任务 |
-| `aboveNormal` | 32 | `PLANNING` | 状态机、行为规划、任务规划 |
-| `normal` | 24 | — | 普通业务任务，`Config` 默认档位 |
-| `belowNormal` | 16 | `LOG` | 日志整理、诊断记录 |
-| `low` | 8 | `BACKGROUND` | 后台维护、低紧迫性统计 |
+| `realtime` | 9 | `REALTIME` | 时限最紧、执行时间受控的关键任务 |
+| `aboveHigh` | 8 | `COMM` | 通信接收、拼帧和快速分发 |
+| `high` | 7 | `CONTROL` | 周期控制、执行器控制 |
+| `belowHigh` | 6 | — | 控制与规划之间的通用任务 |
+| `aboveNormal` | 5 | `PLANNING` | 状态机、行为规划、任务规划 |
+| `normal` | 4 | — | 普通业务任务，`Config` 默认档位 |
+| `belowNormal` | 3 | `LOG` | 日志整理、诊断记录 |
+| `low` | 2 | `BACKGROUND` | 后台维护、低紧迫性统计 |
 
-功能别名可直接传入线程配置，例如 `.priority = os::rtos::thread::Priority::PLANNING`，与 `aboveNormal` 等价。功能优先级顺序为 `REALTIME > COMM > CONTROL > PLANNING > LOG > BACKGROUND`；`REALTIME` 是调度档位名称，本身不保证任务满足截止时间。
+功能别名可直接传入线程配置，例如 `.priority = os::rtos::thread::Priority::PLANNING`，与 `aboveNormal` 等价。功能优先级顺序为 `REALTIME > COMM > CONTROL > PLANNING > LOG > BACKGROUND`；内核定时器守护线程运行在高于业务线程的优先级 `14`，`REALTIME` 是调度档位名称，本身不保证任务满足截止时间。
 
-`UartTask` 和队列版本的 `FdcanTask` 使用 `REALTIME`（48），队列版本的 `CanTask` 使用 `COMM`（44）。这些线程同步执行的 Signal 订阅回调也在各自工作线程的优先级下运行，应尽快完成；耗时的控制计算、规划或日志操作应投递给对应业务线程。CAN / FDCAN 的中断直通路径不受线程优先级标签影响。
+`UartTask` 以及队列版本的 `FdcanTask`、`CanTask` 默认统一使用 `COMM`（可通过 `NOMADOS_{UART,FDCAN,CAN}_THREAD_PRIORITY` 覆盖）。这些线程同步执行的 Signal 订阅回调也在各自工作线程的优先级下运行，应尽快完成；耗时的控制计算、规划或日志操作应投递给对应业务线程。CAN / FDCAN 的中断直通路径不受线程优先级标签影响。
 
 ## 核心接口示例
 
@@ -95,7 +95,7 @@ CREATE_THREAD_STATIC(samplerTask, 1024, nullptr, os::rtos::thread::Priority::nor
 
 ```cpp
 using Port = os::Uart<1>;
-BSP_RAM_D2_BSS std::array<std::uint8_t, 64> rxDmaBuf{};
+RAM_D2_BSS std::array<std::uint8_t, 64> rxDmaBuf{};
 std::array<std::uint8_t, 64> frameBuf{};
 
 const os::uart::ReceiveConfig rxCfg{
@@ -168,16 +168,17 @@ void readRegister(std::uint8_t reg, std::uint8_t& value) {
 
 | 宏名称 | 默认值 | 作用说明 |
 | :--- | :--- | :--- |
-| `NOMADOS_UART_RUNTIME_MASK` | `BSP_UART_AVAILABLE_MASK` | 允许受管的 `os::Uart<n>` 位掩码（`1u << n`，`n = 1..12`） |
-| `NOMADOS_SPI_RUNTIME_MASK` | `BSP_SPI_AVAILABLE_MASK` | 允许受管的 `os::Spi<n>` 位掩码（`1u << n`，`n = 1..6`） |
-| `NOMADOS_I2C_RUNTIME_MASK` | `BSP_I2C_AVAILABLE_MASK` | 允许受管的 `os::I2c<n>` 位掩码（`1u << n`，`n = 1..6`） |
-| `NOMADOS_USRT_RUNTIME_MASK` | `BSP_USRT_AVAILABLE_MASK` | 允许受管的 `os::Usrt<n>` 位掩码（`1u << n`，`n = 1..12`） |
-| `NOMADOS_CAN_RUNTIME_MASK` | `BSP_CAN_AVAILABLE_MASK` | 允许受管的经典 `os::Can<n>` 位掩码（`1u << n`，`n = 1..3`） |
-| `NOMADOS_FDCAN_RUNTIME_MASK` | `BSP_FDCAN_AVAILABLE_MASK` | 允许受管的 `os::Fdcan<n>` 位掩码（`1u << n`，`n = 1..3`） |
+| `NOMADOS_UART_RUNTIME_MASK` | `BSP_UART_AVAILABLE_MASK` | 允许受管的 `os::Uart<n>` 位掩码（`1u << n`，`n = 0..12`） |
+| `NOMADOS_SPI_RUNTIME_MASK` | `BSP_SPI_AVAILABLE_MASK` | 允许受管的 `os::Spi<n>` 位掩码（`1u << n`，`n = 0..6`） |
+| `NOMADOS_I2C_RUNTIME_MASK` | `BSP_I2C_AVAILABLE_MASK` | 允许受管的 `os::I2c<n>` 位掩码（`1u << n`，`n = 0..6`） |
+| `NOMADOS_USRT_RUNTIME_MASK` | `BSP_USRT_AVAILABLE_MASK` | 允许受管的 `os::Usrt<n>` 位掩码（`1u << n`，`n = 0..12`） |
+| `NOMADOS_CAN_RUNTIME_MASK` | `BSP_CAN_AVAILABLE_MASK` | 允许受管的经典 `os::Can<n>` 位掩码（`1u << n`，`n = 0..3`） |
+| `NOMADOS_FDCAN_RUNTIME_MASK` | `BSP_FDCAN_AVAILABLE_MASK` | 允许受管的 `os::Fdcan<n>` 位掩码（`1u << n`，`n = 0..3`） |
 | `NOMADOS_STARTUP_STACK_BYTES` | `2048` | 分阶段启动线程（`startup`）静态栈字节数 |
 | `NOMADOS_UART_THREAD_STACK_BASE_BYTES` | `1024` | 共享 `UartTask` 静态栈字节数（H723 全模式实测峰值 476 B） |
 | `NOMADOS_FDCAN_THREAD_STACK_BASE_BYTES` | `1024` | 队列版共享 `FdcanTask` 静态栈字节数 |
 | `NOMADOS_CAN_THREAD_STACK_BASE_BYTES` | `1024` | 队列版共享 `CanTask` 静态栈字节数 |
+| `NOMADOS_{UART,FDCAN,CAN}_THREAD_PRIORITY` | `Priority::COMM` | 对应共享通信工作线程优先级 |
 | `NOMADOS_STARTUP_MAX_THREADS` | `16` | 启动期间最多暂挂的工作线程数量 |
 
 端口掩码定向覆盖示例：

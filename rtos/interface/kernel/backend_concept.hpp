@@ -1,10 +1,10 @@
 #pragma once
 
 #include <concepts>
-#include "NomadOS/rtos/kernel/kernel.hpp"
+#include "NomadOS/rtos/kernel/types.hpp"
 
 namespace os::rtos::interface {
-template<class B>
+template <class B>
 concept KernelBackend = requires(kernel::BootEntry entry, void* argument) {
     { B::initialize() } noexcept -> std::same_as<void>;
     { B::start(entry, argument) } noexcept -> std::same_as<void>;

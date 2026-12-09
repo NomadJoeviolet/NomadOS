@@ -30,8 +30,7 @@ struct SyncChannel {
     void clearError() noexcept { last_error.store(0u, std::memory_order_relaxed); }
 
     void recordError(ErrorFlagsT flags) noexcept {
-        last_error.store(last_error.load(std::memory_order_relaxed) | static_cast<std::uint32_t>(flags),
-                         std::memory_order_relaxed);
+        last_error.fetch_or(static_cast<std::uint32_t>(flags), std::memory_order_relaxed);
     }
 
     [[nodiscard]] ErrorFlagsT readError() const noexcept {

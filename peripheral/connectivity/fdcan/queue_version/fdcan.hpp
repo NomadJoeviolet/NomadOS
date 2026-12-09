@@ -26,20 +26,19 @@ void notifyThread() noexcept;
 
 namespace os {
 
-// 队列线程版：每端口独立静态 RX/TX 队列，由共享通信任务分发 onReceive 与补投 TX；onError 在 ISR 同步执行。
-template<std::size_t LogicalId>
+// 队列线程版：每端口独立静态 RX 队列与 TX 环形缓冲，由共享通信任务分发 onReceive 与补投 TX；onError 在 ISR 同步执行。
+template <std::size_t LogicalId>
 class Fdcan {
     using Backend = typename bsp::FdcanPortTraits<LogicalId>::Backend;
     static_assert(bsp::fdcan::FdcanConfigurationBackend<Backend>, "Fdcan requires an FDCAN backend");
     using Owner = peripheral::common::ResourceOwner<Backend::physical_resource>;
-    static_assert((NOMADOS_FDCAN_RUNTIME_MASK & ~0xEu) == 0u,
-                  "NOMADOS_FDCAN_RUNTIME_MASK selects logical FDCAN ports 1..3");
-    static constexpr bool runtimeEnabled = LogicalId >= 1 && LogicalId <= 3 &&
+    static_assert((NOMADOS_FDCAN_RUNTIME_MASK & ~0xFu) == 0u,
+                  "NOMADOS_FDCAN_RUNTIME_MASK selects logical FDCAN ports 0..3");
+    static constexpr bool runtimeEnabled = LogicalId <= 3 &&
         ((NOMADOS_FDCAN_RUNTIME_MASK >> LogicalId) & 1u) != 0u;
 
 public:
     using Status = fdcan::Status;
-    using Configuration = fdcan::Config;
     using TxHeader = typename Backend::TxHeader;
     using RxHeader = typename Backend::RxHeader;
     using RxFrame = fdcan::RxFrame;
@@ -57,21 +56,23 @@ public:
         if (const auto st = fdcan::detail::initThread(LogicalId, &process); st != Status::ok) return st;
         if (const auto st = Backend::bindRxFifo0Handler(&onRxFifo0); st != Status::ok) return st;
         if (const auto st = Backend::bindRxFifo1Handler(&onRxFifo1); st != Status::ok) return st;
-        if (const auto st = Backend::bindTxEventHandler(&onTxComplete); st != Status::ok) return st;
+        if (const auto st = Backend::bindTxCompleteHandler(&onTxComplete); st != Status::ok) return st;
         if (const auto st = Backend::bindErrorHandler(&onHardwareError); st != Status::ok) return st;
         Owner::claimed = ready_ = true;
         return Status::ok;
     }
-
-    [[nodiscard]] static Status readConfig(Configuration& config) noexcept { return Backend::readConfig(config); }
-    [[nodiscard]] static Status writeConfig(const Configuration& config) noexcept { return Backend::writeConfig(config); }
 
     [[nodiscard]] static Status start() noexcept {
         static_assert(runtimeEnabled, "Fdcan runtime is disabled for this logical port");
         if (!ready_) return Status::error;
         active_.store(false, std::memory_order_release);
         rx_dropped_.store(0u, std::memory_order_relaxed);
-        if (!rx_queue_.init() || !tx_queue_.init() || !rx_queue_.reset() || !tx_queue_.reset()) return Status::error;
+        if (!rx_queue_.init() || !rx_queue_.reset()) return Status::error;
+        {
+            const rtos::CriticalSection guard;
+            tx_head_ = 0u;
+            tx_count_ = 0u;
+        }
         if (const auto st = Backend::start(); st != Status::ok) return st;
         active_.store(true, std::memory_order_release);
         fdcan::detail::notifyThread();
@@ -80,46 +81,45 @@ public:
 
     [[nodiscard]] static Status stop() noexcept {
         if (!ready_) return Status::error;
-        const bool was_active = active_.load(std::memory_order_acquire);
         active_.store(false, std::memory_order_release);
         const auto st = Backend::stop();
-        if (st == Status::ok) {
-            (void)rx_queue_.reset();
-        } else {
-            active_.store(was_active, std::memory_order_release);
-            fdcan::detail::notifyThread();
+        {
+            const rtos::CriticalSection guard;
+            tx_head_ = 0u;
+            tx_count_ = 0u;
         }
+        (void)rx_queue_.reset();
         return st;
     }
 
     [[nodiscard]] static std::uint32_t rxDropped() noexcept { return rx_dropped_.load(std::memory_order_relaxed); }
 
-    // 优先补投旧帧，不能直发时入队；队列满时淘汰最旧帧并保留最新帧。
+    // 优先补投旧帧，空缓冲且硬件有空位时零拷贝直发；否则入环形缓冲，满时覆盖最旧帧并保留最新帧。
     [[nodiscard]] static Status transmit(const TxHeader& header, const std::uint8_t* data) noexcept {
         const bool has_data = (header.frame_type == fdcan::FrameType::data && header.length > 0U);
         if (!fdcan::isValidFdcanFrame(header) || (has_data && data == nullptr)) return Status::error;
-        TxFrame frame{header, {}};
-        if (has_data) std::copy_n(data, header.length, frame.data.begin());
 
-        const rtos::CriticalSection guard;
-        drainTx();
-        const bool was_empty = tx_queue_.empty();
-        if (was_empty && txFree() > 0U &&
-            Backend::transmit(frame.header, frame.data.data()) == Status::ok) return Status::ok;
-        if (tx_queue_.full()) {
-            TxFrame discarded{};
-            if (!tx_queue_.receive(discarded, 0U)) return Status::error;
+        bool notify = false;
+        {
+            const rtos::CriticalSection guard;
+            if (!active_.load(std::memory_order_relaxed)) return Status::error;
+            drainTx();
+            const bool was_empty = (tx_count_ == 0u);
+            if (was_empty && txFree() > 0U &&
+                Backend::transmit(header, data) == Status::ok) {
+                return Status::ok;
+            }
+            pushTx(header, data, has_data);
+            notify = was_empty;
         }
-        const bool queued = tx_queue_.send(frame, 0U);
-        if (queued && was_empty && active_.load(std::memory_order_relaxed)) fdcan::detail::notifyThread();
-        return queued ? Status::ok : Status::error;
+        if (notify) fdcan::detail::notifyThread();
+        return Status::ok;
     }
 
     [[nodiscard]] static Status receive(fdcan::RxLocation location, RxHeader& header, std::uint8_t* data) noexcept {
         return Backend::receive(location, header, data);
     }
 
-    [[nodiscard]] static Status releaseTxEvents() noexcept { return Backend::releaseTxEvents(); }
     [[nodiscard]] static std::uint32_t txFree() noexcept { return Backend::txFree(); }
     [[nodiscard]] static std::uint32_t rxPending(fdcan::RxLocation loc) noexcept { return Backend::rxPending(loc); }
     [[nodiscard]] static std::uint32_t rxFree(fdcan::RxLocation loc) noexcept { return Backend::rxFree(loc); }
@@ -131,16 +131,32 @@ private:
         std::array<std::uint8_t, max_payload_size> data{};
     };
 
+    static constexpr std::uint8_t kTxCapacity = 12u;
     inline static rtos::MessageQueue<RxFrame, 12> rx_queue_{};
-    inline static rtos::MessageQueue<TxFrame, 12> tx_queue_{};
+    inline static std::array<TxFrame, kTxCapacity> tx_ring_{};
+    inline static std::uint8_t tx_head_{0u};
+    inline static std::uint8_t tx_count_{0u};
     inline static bool ready_{false};
     inline static std::atomic<bool> active_{false};
     inline static std::atomic<std::uint32_t> rx_dropped_{0u};
 
+    static void pushTx(const TxHeader& header, const std::uint8_t* data, bool has_data) noexcept {
+        std::uint8_t slot;
+        if (tx_count_ == kTxCapacity) {
+            slot = tx_head_;
+            tx_head_ = static_cast<std::uint8_t>((tx_head_ + 1u) % kTxCapacity);
+        } else {
+            slot = static_cast<std::uint8_t>((tx_head_ + tx_count_) % kTxCapacity);
+            ++tx_count_;
+        }
+        auto& dst = tx_ring_[slot];
+        dst.header = header;
+        if (has_data) std::copy_n(data, header.length, dst.data.begin());
+    }
+
     [[nodiscard]] static bool process() {
         if (!active_.load(std::memory_order_acquire)) return false;
-        const auto pending = std::min(rx_queue_.size(), std::size_t{8});
-        for (std::size_t i = 0; i < pending; ++i) {
+        for (std::size_t i = 0; i < 8u; ++i) {
             if (!active_.load(std::memory_order_acquire)) return false;
             RxFrame frame{};
             if (!rx_queue_.receiveFromThread(frame, 0U)) break;
@@ -155,9 +171,11 @@ private:
     }
 
     static void drainTx() noexcept {
-        TxFrame frame{};
-        while (txFree() > 0U && tx_queue_.receive(frame, 0U)) {
-            if (Backend::transmit(frame.header, frame.data.data()) != Status::ok) return;
+        while (tx_count_ != 0u && txFree() > 0U) {
+            const auto& front = tx_ring_[tx_head_];
+            if (Backend::transmit(front.header, front.data.data()) != Status::ok) return;
+            tx_head_ = static_cast<std::uint8_t>((tx_head_ + 1u) % kTxCapacity);
+            --tx_count_;
         }
     }
 
@@ -171,7 +189,7 @@ private:
             if (rx_queue_.sendFromISR(frame)) {
                 queued = true;
             } else {
-                rx_dropped_.store(rx_dropped_.load(std::memory_order_relaxed) + 1u, std::memory_order_relaxed);
+                rx_dropped_.fetch_add(1u, std::memory_order_relaxed);
             }
         }
         if (queued) fdcan::detail::notifyThread();
@@ -185,9 +203,12 @@ private:
     static void onRxFifo1() { drainRx(fdcan::RxLocation::FIFO1); }
 
     static void onTxComplete() noexcept {
-        if (releaseTxEvents() == Status::ok && active_.load(std::memory_order_acquire) && !tx_queue_.empty()) {
-            fdcan::detail::notifyThread();
+        bool has_pending = false;
+        {
+            const rtos::CriticalSection guard;
+            has_pending = active_.load(std::memory_order_relaxed) && (tx_count_ != 0u);
         }
+        if (has_pending) fdcan::detail::notifyThread();
     }
 };
 

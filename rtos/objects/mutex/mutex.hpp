@@ -3,7 +3,6 @@
 #include "NomadOS/rtos/interface/mutex/backend_concept.hpp"
 #include "NomadOS/rtos/interface/backend.hpp"
 #include "NomadOS/rtos/common/duration_conversion.hpp"
-#include "NomadOS/core/diagnostics/panic.hpp"
 #include <rtos_platform.hpp>
 #include <mutex/mutex_backend.hpp>
 
@@ -16,7 +15,7 @@ class Mutex {
     static_assert(interface::MutexBackend<Implementation>);
 public:
     Mutex() noexcept = default;
-    ~Mutex() noexcept { if (!destroy()) os::panic("Mutex destruction requires an unlocked mutex outside ISR context"); }
+    ~Mutex() noexcept = default;
     Mutex(const Mutex&) = delete;
     Mutex& operator=(const Mutex&) = delete;
     Mutex(Mutex&&) = delete;

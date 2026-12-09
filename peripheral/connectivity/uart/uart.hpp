@@ -34,14 +34,13 @@ class Uart {
     using Backend = typename bsp::UartPortTraits<LogicalId>::Backend;
     static_assert(bsp::uart::UartBlockingBackend<Backend>, "Uart requires a UART blocking backend");
     using Owner = peripheral::common::ResourceOwner<Backend::physical_resource>;
-    static_assert((NOMADOS_UART_RUNTIME_MASK & ~0x1FFEu) == 0u,
-                  "NOMADOS_UART_RUNTIME_MASK selects logical UART ports 1..12");
-    static constexpr bool runtimeEnabled = LogicalId >= 1 && LogicalId <= 12 &&
+    static_assert((NOMADOS_UART_RUNTIME_MASK & ~0x1FFFu) == 0u,
+                  "NOMADOS_UART_RUNTIME_MASK selects logical UART ports 0..12");
+    static constexpr bool runtimeEnabled = LogicalId <= 12 &&
         ((NOMADOS_UART_RUNTIME_MASK >> LogicalId) & 1u) != 0u;
 
 public:
     using Status = uart::Status;
-    using Configuration = uart::Config;
     using TransferMode = uart::TransferMode;
     static constexpr std::size_t max_transfer_size = Backend::max_transfer_size;
 
@@ -53,35 +52,36 @@ public:
     [[nodiscard]] static Status init() noexcept {
         static_assert(runtimeEnabled, "Uart runtime is disabled for this logical port");
         if (ready_) return Status::ok;
-        if (Owner::claimed || !tx_channel_.init(bsp::uart::UartInterruptBackend<Backend>)) return Status::error;
+        if (Owner::claimed || !rx_mutex_.init() ||
+            !tx_channel_.init(bsp::uart::UartInterruptBackend<Backend>)) return Status::error;
         if constexpr (bsp::uart::UartInterruptBackend<Backend>) {
             if (Backend::bindTxCompleteHandler(&onTxComplete) != Status::ok ||
+                Backend::bindRxEventHandler(&handleReceive) != Status::ok ||
                 Backend::bindErrorHandler(&onHardwareError) != Status::ok) return Status::error;
         }
         Owner::claimed = ready_ = true;
         return Status::ok;
     }
 
-    [[nodiscard]] static Status readConfig(Configuration& config) noexcept { return Backend::readConfig(config); }
-
     template<TransferMode Mode = TransferMode::dma>
         requires (Mode == TransferMode::dma || Mode == TransferMode::interrupt)
     [[nodiscard]] static Status start(const uart::ReceiveConfig& config) noexcept {
         static_assert(runtimeEnabled, "Uart runtime is disabled for this logical port");
         checkAsync<Mode>();
-        if (!ready_ || !uart::detail::validReceiveConfig(Mode, config)) return Status::error;
+        if (!ready_ || !uart::detail::validReceiveConfig(config)) return Status::error;
+        if constexpr (Mode == TransferMode::interrupt &&
+                      requires { { Backend::rx_it_single_frame_supported } -> std::convertible_to<bool>; }) {
+            if (!Backend::rx_it_single_frame_supported && config.mode == uart::Mode::single_frame)
+                return Status::error;
+        }
         if constexpr (Mode == TransferMode::dma && requires { { Backend::rxCircular() } -> std::same_as<bool>; }) {
             if (!Backend::rxCircular()) return Status::error;
         }
-        if (!rx_mutex_.init()) return Status::error;
         peripheral::common::LockGuard lock{rx_mutex_};
         if (Backend::rxBusy() || !rx_buffer_.empty()) return Status::busy;
-        if (!rx_bound_) {
-            if (Backend::bindRxCompleteHandler(&handleReceive) != Status::ok ||
-                Backend::bindRxHalfCompleteHandler(&handleReceive) != Status::ok ||
-                Backend::bindRxIdleHandler(&handleReceive) != Status::ok ||
-                uart::detail::initThread(LogicalId, &process) != Status::ok) return Status::error;
-            rx_bound_ = true;
+        if (!rx_registered_) {
+            if (uart::detail::initThread(LogicalId, &process) != Status::ok) return Status::error;
+            rx_registered_ = true;
         }
 
         frame_processor_.reset(config);
@@ -103,7 +103,7 @@ public:
 
     [[nodiscard]] static Status stop() noexcept {
         if (!ready_) return Status::error;
-        if (!rx_bound_) return Status::ok;
+        if (!rx_registered_) return Status::ok;
         peripheral::common::LockGuard lock{rx_mutex_};
         { const rtos::CriticalSection guard; restart_it_ = false; }
         const auto st = Backend::abortReceive();
@@ -175,7 +175,7 @@ private:
     inline static std::uint32_t isr_epoch_{};
     inline static uart::ErrorFlags pending_errors_{};
     inline static TransferMode rx_mode_{TransferMode::dma};
-    inline static bool ready_{}, rx_bound_{}, auto_recover_{true};
+    inline static bool ready_{}, rx_registered_{}, auto_recover_{true};
     inline static bool restart_it_{}, after_complete_{}, gap_pending_{}, overflow_pending_{};
 
     template<TransferMode Mode>
@@ -397,7 +397,7 @@ private:
             tx_channel_.onHardwareError(errors);
             if (Backend::rxBusy() || rx_buffer_.empty()) return;
         }
-        if (rx_bound_ && !rx_buffer_.empty()) {
+        if (rx_registered_ && !rx_buffer_.empty()) {
             pending_errors_ |= errors;
             gap_pending_ = true;
             uart::detail::notifyThread();

@@ -16,13 +16,10 @@ struct Error {
     ErrorFlags flags{ErrorFlags::none};
 };
 
-using Config = bsp::can::Config;
 using IdType = bsp::can::IdType;
 using FrameType = bsp::can::FrameType;
 using FrameHeader = bsp::can::FrameHeader;
 using RxLocation = bsp::can::RxLocation;
-using BitTiming = bsp::can::BitTiming;
-using FilterType = bsp::can::FilterType;
 using bsp::can::isValidCanFrame;
 
 struct RxFrame {

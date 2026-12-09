@@ -9,7 +9,7 @@
 
 namespace os::rtos {
 // Initialize serially outside interrupts after the scheduler has started.
-// System-lifetime event bits (0..23). Deferred ISR commands borrow this object.
+// System-lifetime event bits (within usableBits).
 // All-mode timeouts preserve partial bits; negative waits fail, zero polls.
 // Set/clear select the calling context; waits require thread context.
 class EventGroup {
@@ -53,13 +53,13 @@ public:
     }
     template<std::integral Rep>
     [[nodiscard]] std::uint32_t waitFromThread(std::uint32_t mask, event_group::WaitMode mode, bool clearOnExit, ::units::time::milliseconds<Rep> timeout) noexcept {
-        return Implementation::wait(storage_, mask, mode, clearOnExit, detail::toTimeout(timeout));
+        return wait(mask, mode, clearOnExit, timeout);
     }
     [[nodiscard]] std::uint32_t waitFromThread(std::uint32_t mask, event_group::WaitMode mode, bool clearOnExit, Tick timeoutTicks) noexcept {
-        return Implementation::wait(storage_, mask, mode, clearOnExit, detail::toTimeout(timeoutTicks));
+        return wait(mask, mode, clearOnExit, timeoutTicks);
     }
     [[nodiscard]] std::uint32_t waitFromThread(std::uint32_t mask, event_group::WaitMode mode = event_group::WaitMode::any, bool clearOnExit = true, WaitForeverTag = waitForever) noexcept {
-        return Implementation::wait(storage_, mask, mode, clearOnExit, detail::toTimeout(waitForever));
+        return wait(mask, mode, clearOnExit, waitForever);
     }
     [[nodiscard]] bool setFromISR(std::uint32_t bits) noexcept {
         return Implementation::setFromISR(storage_, bits);

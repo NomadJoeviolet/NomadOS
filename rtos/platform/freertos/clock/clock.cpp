@@ -1,24 +1,25 @@
-#include "NomadOS/rtos/platform/freertos/common/execution_context.hpp"
-#include "NomadOS/rtos/platform/freertos/clock/detail/clock.hpp"
+#include "NomadOS/rtos/platform/freertos/clock/clock_backend.hpp"
 #include "NomadOS/rtos/platform/freertos/common/critical_guard.hpp"
 #include "BSP/interface/core/cpu.hpp"
 #include "FreeRTOS.h"
 #include "task.h"
 
 static_assert(sizeof(TickType_t) == sizeof(os::rtos::Tick));
+static_assert(portTICK_TYPE_IS_ATOMIC == 1, "Clock::nowTicks assumes atomic 32-bit TickType_t read");
 static_assert(configTICK_RATE_HZ > 0);
 
-namespace os::rtos::platform::freertos::clock::detail {
+namespace os::rtos::platform::freertos::clock {
 static_assert(layout::tickRateHz == configTICK_RATE_HZ);
 static_assert(layout::maxFiniteWait == static_cast<Tick>(portMAX_DELAY - 1U));
 static_assert(layout::maxPeriod == static_cast<Tick>(portMAX_DELAY));
 
 Tick nowTicks() noexcept {
-    return common::inInterrupt() ? xTaskGetTickCountFromISR() : xTaskGetTickCount();
+    // Atomic 32-bit read on Cortex-M; safe in tasks and all ISRs (including zero-jitter ISRs).
+    return xTaskGetTickCount();
 }
 
 MillisecondSnapshot sampleMilliseconds() noexcept {
-    if constexpr (configTICK_RATE_HZ == 1000) {
+    if constexpr (configTICK_RATE_HZ == 1000U) {
         const auto ticks = nowTicks();
         return {ticks, ticks, 0};
     } else {
@@ -61,4 +62,4 @@ std::uint32_t highResolutionFrequencyHz() noexcept {
     const auto hz = bsp::Cpu::highResolutionFrequencyHz();
     return hz != 0U ? hz : static_cast<std::uint32_t>(configTICK_RATE_HZ);
 }
-}
+} // namespace os::rtos::platform::freertos::clock

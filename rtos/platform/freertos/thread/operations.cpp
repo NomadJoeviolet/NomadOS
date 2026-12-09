@@ -1,10 +1,12 @@
 #include "FreeRTOS.h"
 #include "task.h"
-#include "NomadOS/rtos/platform/freertos/thread/detail/operations.hpp"
-#include "NomadOS/rtos/platform/freertos/kernel/detail/startup_registry.hpp"
+#include "NomadOS/rtos/platform/freertos/thread/thread_backend.hpp"
+#include "NomadOS/rtos/platform/freertos/kernel/startup_registry.hpp"
 #include "NomadOS/rtos/platform/freertos/common/execution_context.hpp"
 #include "NomadOS/config.hpp"
-namespace os::rtos::platform::freertos::thread::detail {
+#include <limits>
+
+namespace os::rtos::platform::freertos::thread {
 static_assert(sizeof(StaticTask_t) == layout::taskBytes && alignof(StaticTask_t) <= layout::taskAlign);
 static_assert(sizeof(TaskHandle_t) == sizeof(void*) && alignof(TaskHandle_t) <= alignof(void*));
 static_assert(sizeof(StackType_t) == sizeof(layout::StackWord));
@@ -18,21 +20,21 @@ namespace {
 int priorityValue(os::rtos::thread::Priority priority) noexcept {
     switch (priority) {
     case os::rtos::thread::Priority::low:
-        return 8;
+        return 2;
     case os::rtos::thread::Priority::belowNormal:
-        return 16;
+        return 3;
     case os::rtos::thread::Priority::normal:
-        return 24;
+        return 4;
     case os::rtos::thread::Priority::aboveNormal:
-        return 32;
+        return 5;
     case os::rtos::thread::Priority::belowHigh:
-        return 36;
+        return 6;
     case os::rtos::thread::Priority::high:
-        return 40;
+        return 7;
     case os::rtos::thread::Priority::aboveHigh:
-        return 44;
+        return 8;
     case os::rtos::thread::Priority::realtime:
-        return 48;
+        return 9;
     }
     return -1;
 }
@@ -55,9 +57,9 @@ bool configure(Storage& storage, const os::rtos::thread::Config& config, std::si
 }
 } // namespace
 
-bool initStatic(Storage& storage, StaticControl& control, layout::StackWord* stack, std::size_t capacityBytes,
+bool initStatic(Storage& storage, StaticControl& control, layout::StackWord* stack,
                 std::size_t stackBytes, const os::rtos::thread::Config& config) noexcept {
-    return stack && stackBytes <= capacityBytes && configure(storage, config, stackBytes, stack, &control);
+    return stack && configure(storage, config, stackBytes, stack, &control);
 }
 
 bool initDynamic(Storage& storage, const os::rtos::thread::Config& config, std::size_t stackBytes) noexcept {
@@ -65,23 +67,24 @@ bool initDynamic(Storage& storage, const os::rtos::thread::Config& config, std::
 }
 
 bool start(Storage& storage) noexcept {
-    if (!storage.config.entry || !common::canBlock())
+    if (!storage.config.entry || !common::inRunningTask())
         return false;
     if (storage.handle)
         return true;
 
-    // Pinned single-core FreeRTOS V11.3.3 / GCC_ARM_CM4F: creating a higher
-    // priority task can pend PendSV here. vTaskSwitchContext defers selection
-    // while the scheduler is suspended, so registration precedes execution.
-    // Recheck this backend dependency when changing kernel or port.
+    // Suspend the scheduler so startup registration and handle publication
+    // complete atomically before any newly created higher-priority task runs.
     vTaskSuspendAll();
-    if (kernel::detail::admitWorker()) {
+    if (kernel::admitWorker()) {
         const auto name = storage.config.name ? storage.config.name : "thread";
         const auto depth = static_cast<configSTACK_DEPTH_TYPE>(storage.stackBytes / sizeof(StackType_t));
         const auto priority = static_cast<UBaseType_t>(priorityValue(storage.config.priority));
         if (storage.control) {
-            storage.handle = xTaskCreateStatic(taskEntry, name, depth, &storage, priority,
-                reinterpret_cast<StackType_t*>(storage.stack), reinterpret_cast<StaticTask_t*>(storage.control->bytes));
+            storage.handle = xTaskCreateStatic(
+                taskEntry, name, depth, &storage, priority,
+                reinterpret_cast<StackType_t*>(storage.stack),
+                reinterpret_cast<StaticTask_t*>(storage.control->bytes)
+            );
         }
 #if NOMADOS_RTOS_DYNAMIC_THREADS
         else {
@@ -91,7 +94,7 @@ bool start(Storage& storage) noexcept {
         }
 #endif
         if (storage.handle)
-            kernel::detail::registerWorker(static_cast<TaskHandle_t>(storage.handle));
+            kernel::registerWorker(static_cast<TaskHandle_t>(storage.handle));
     }
     const bool created = storage.handle != nullptr;
     (void)xTaskResumeAll();
@@ -103,16 +106,16 @@ bool destroy(Storage& storage) noexcept {
         storage = {};
         return true;
     }
-    if (!common::canBlock() || storage.handle == xTaskGetCurrentTaskHandle())
+    if (!common::inRunningTask() || storage.handle == xTaskGetCurrentTaskHandle())
         return false;
 
     vTaskSuspendAll();
     const auto handle = static_cast<TaskHandle_t>(storage.handle);
     storage.handle = nullptr;
-    kernel::detail::unregisterWorker(handle);
+    kernel::unregisterWorker(handle);
     vTaskDelete(handle);
     storage = {};
     (void)xTaskResumeAll();
     return true;
 }
-} // namespace os::rtos::platform::freertos::thread::detail
+} // namespace os::rtos::platform::freertos::thread

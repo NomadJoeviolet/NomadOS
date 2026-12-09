@@ -6,21 +6,19 @@
 
 namespace os::rtos::platform::freertos::common {
 inline bool inInterrupt() noexcept { return xPortIsInsideInterrupt() != pdFALSE; }
-bool inRunningTask() noexcept;
-// Precondition for task* helpers: caller has already verified !inInterrupt().
-bool taskCanBlock() noexcept;
-bool taskCanWait(Timeout timeout) noexcept;
-bool canBlock() noexcept;
-bool schedulerStarted() noexcept;
-bool canWait(Timeout timeout) noexcept;
-TickType_t nativeTicks(Timeout timeout) noexcept;
-// Implemented by the selected CPU/toolchain port, or a host test adapter.
-bool interruptsMasked() noexcept;
+inline bool schedulerStarted() noexcept { return xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED; }
+inline bool inRunningTask() noexcept {
+    return !inInterrupt() && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING;
+}
+inline TickType_t nativeTicks(Timeout timeout) noexcept {
+    return timeout.forever ? portMAX_DELAY : static_cast<TickType_t>(timeout.ticks);
+}
 
-template<class F> bool fromIsr(F&& call) noexcept {
+template <class F> inline bool fromIsr(F&& call) noexcept {
     BaseType_t wake = pdFALSE;
     const bool result = call(&wake);
-    if (wake != pdFALSE) portYIELD_FROM_ISR(wake);
+    if (wake != pdFALSE)
+        portYIELD_FROM_ISR(wake);
     return result;
 }
-}
+} // namespace os::rtos::platform::freertos::common

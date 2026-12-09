@@ -2,7 +2,6 @@
 
 #include "NomadOS/rtos/interface/message_queue/backend_concept.hpp"
 #include "NomadOS/rtos/interface/backend.hpp"
-#include "NomadOS/core/diagnostics/panic.hpp"
 #include "NomadOS/rtos/common/duration_conversion.hpp"
 #include <type_traits>
 #include <rtos_platform.hpp>
@@ -20,7 +19,7 @@ template<class T, std::size_t Capacity> class MessageQueue {
     static_assert(interface::MessageQueueBackend<Implementation,T,Capacity>);
 public:
     MessageQueue() noexcept = default;
-    ~MessageQueue() noexcept { if (!destroy()) os::panic("MessageQueue destruction requires non-ISR context"); }
+    ~MessageQueue() noexcept = default;
     MessageQueue(const MessageQueue&) = delete;
     MessageQueue& operator=(const MessageQueue&) = delete;
     MessageQueue(MessageQueue&&) = delete;
