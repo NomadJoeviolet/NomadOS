@@ -28,6 +28,7 @@ class Usrt {
 
 public:
     using Status = usrt::Status;
+    using Configuration = usrt::Config;
     using TransferMode = usrt::TransferMode;
     static constexpr std::size_t max_transfer_size = Backend::max_transfer_size;
     Usrt() = delete;
@@ -42,6 +43,22 @@ public:
         }
         Owner::claimed = ready_ = true;
         return Status::ok;
+    }
+
+    [[nodiscard]] static Status readConfig(Configuration& config) noexcept {
+        static_assert(runtimeEnabled, "Usrt runtime is disabled for this logical port");
+        if (!ready_) return Status::error;
+        peripheral::common::TryLockGuard lock{channel_.mutex};
+        if (!lock.ownsLock()) return Status::busy;
+        return Backend::readConfig(config);
+    }
+
+    [[nodiscard]] static Status writeConfig(const Configuration& config) noexcept {
+        static_assert(runtimeEnabled, "Usrt runtime is disabled for this logical port");
+        if (!ready_) return Status::error;
+        peripheral::common::TryLockGuard lock{channel_.mutex};
+        if (!lock.ownsLock() || Backend::busy()) return Status::busy;
+        return Backend::writeConfig(config);
     }
 
     template<TransferMode Mode = TransferMode::blocking, std::integral Rep>

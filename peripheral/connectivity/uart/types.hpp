@@ -18,9 +18,12 @@ namespace os::uart {
 // 系统层直接复用 BSP 公共类型，不引入厂商 SDK 依赖或额外转换。
 using Status = bsp::Status;
 using bsp::TransferMode;
+using bsp::uart::Config;
 using bsp::uart::ErrorFlags;
+using bsp::uart::Parity;
 using bsp::uart::RxEvent;
 using bsp::uart::RxEventType;
+using bsp::uart::StopBits;
 using bsp::uart::waitForever;
 
 inline constexpr std::size_t default_rx_buffer_size = 64;

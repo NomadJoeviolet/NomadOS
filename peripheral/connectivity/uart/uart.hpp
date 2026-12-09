@@ -41,6 +41,7 @@ class Uart {
 
 public:
     using Status = uart::Status;
+    using Configuration = uart::Config;
     using TransferMode = uart::TransferMode;
     static constexpr std::size_t max_transfer_size = Backend::max_transfer_size;
 
@@ -56,11 +57,32 @@ public:
             !tx_channel_.init(bsp::uart::UartInterruptBackend<Backend>)) return Status::error;
         if constexpr (bsp::uart::UartInterruptBackend<Backend>) {
             if (Backend::bindTxCompleteHandler(&onTxComplete) != Status::ok ||
-                Backend::bindRxEventHandler(&handleReceive) != Status::ok ||
+                Backend::bindRxCompleteHandler(&handleReceive) != Status::ok ||
+                Backend::bindRxHalfCompleteHandler(&handleReceive) != Status::ok ||
+                Backend::bindRxIdleHandler(&handleReceive) != Status::ok ||
                 Backend::bindErrorHandler(&onHardwareError) != Status::ok) return Status::error;
         }
         Owner::claimed = ready_ = true;
         return Status::ok;
+    }
+
+    [[nodiscard]] static Status readConfig(Configuration& config) noexcept {
+        static_assert(runtimeEnabled, "Uart runtime is disabled for this logical port");
+        if (!ready_) return Status::error;
+        peripheral::common::TryLockGuard rx_lock{rx_mutex_};
+        if (!rx_lock.ownsLock()) return Status::busy;
+        return Backend::readConfig(config);
+    }
+
+    [[nodiscard]] static Status writeConfig(const Configuration& config) noexcept {
+        static_assert(runtimeEnabled, "Uart runtime is disabled for this logical port");
+        if (!ready_) return Status::error;
+        peripheral::common::TryLockGuard rx_lock{rx_mutex_};
+        if (!rx_lock.ownsLock()) return Status::busy;
+        peripheral::common::TryLockGuard tx_lock{tx_channel_.mutex};
+        if (!tx_lock.ownsLock()) return Status::busy;
+        if (!rx_buffer_.empty() || Backend::rxBusy() || Backend::txBusy()) return Status::busy;
+        return Backend::writeConfig(config);
     }
 
     template<TransferMode Mode = TransferMode::dma>

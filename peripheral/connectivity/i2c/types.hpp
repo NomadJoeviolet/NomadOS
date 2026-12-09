@@ -14,6 +14,7 @@ using bsp::TransferMode;
 using bsp::i2c::Address;
 using bsp::i2c::AddressMode;
 using bsp::i2c::AddressPolicy;
+using bsp::i2c::Config;
 using bsp::i2c::ErrorFlags;
 using bsp::i2c::RegisterAddressSize;
 

@@ -21,6 +21,11 @@ using FrameType = bsp::fdcan::FrameType;
 using FrameFormat = bsp::fdcan::FrameFormat;
 using FrameHeader = bsp::fdcan::FrameHeader;
 using RxLocation = bsp::fdcan::RxLocation;
+using OperatingMode = bsp::fdcan::OperatingMode;
+using BitTiming = bsp::fdcan::BitTiming;
+using Config = bsp::fdcan::Config;
+using FilterType = bsp::fdcan::FilterType;
+using Filter = bsp::fdcan::Filter;
 using bsp::fdcan::isValidFdcanFrame;
 
 struct RxFrame {

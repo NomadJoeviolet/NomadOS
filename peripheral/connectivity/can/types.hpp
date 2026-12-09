@@ -20,6 +20,11 @@ using IdType = bsp::can::IdType;
 using FrameType = bsp::can::FrameType;
 using FrameHeader = bsp::can::FrameHeader;
 using RxLocation = bsp::can::RxLocation;
+using OperatingMode = bsp::can::OperatingMode;
+using BitTiming = bsp::can::BitTiming;
+using Config = bsp::can::Config;
+using FilterType = bsp::can::FilterType;
+using Filter = bsp::can::Filter;
 using bsp::can::isValidCanFrame;
 
 struct RxFrame {

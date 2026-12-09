@@ -14,6 +14,9 @@ namespace os::spi {
 
 using Status = bsp::Status;
 using bsp::TransferMode;
+using bsp::spi::ClockPhase;
+using bsp::spi::ClockPolarity;
+using bsp::spi::Config;
 using bsp::spi::ErrorFlags;
 using bsp::spi::Frame;
 using bsp::spi::FrameSize;

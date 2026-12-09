@@ -28,6 +28,7 @@ class I2c {
 
 public:
     using Status = i2c::Status;
+    using Configuration = i2c::Config;
     using Address = i2c::Address;
     using AddressPolicy = i2c::AddressPolicy;
     using RegisterAddressSize = i2c::RegisterAddressSize;
@@ -45,6 +46,22 @@ public:
         }
         Owner::claimed = ready_ = true;
         return Status::ok;
+    }
+
+    [[nodiscard]] static Status readConfig(Configuration& config) noexcept {
+        static_assert(runtimeEnabled, "I2c runtime is disabled for this logical port");
+        if (!ready_) return Status::error;
+        peripheral::common::TryLockGuard lock{channel_.mutex};
+        if (!lock.ownsLock()) return Status::busy;
+        return Backend::readConfig(config);
+    }
+
+    [[nodiscard]] static Status writeConfig(const Configuration& config) noexcept {
+        static_assert(runtimeEnabled, "I2c runtime is disabled for this logical port");
+        if (!ready_) return Status::error;
+        peripheral::common::TryLockGuard lock{channel_.mutex};
+        if (!lock.ownsLock() || Backend::busy()) return Status::busy;
+        return Backend::writeConfig(config);
     }
 
     template <std::integral Rep>

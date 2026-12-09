@@ -39,6 +39,8 @@ class Fdcan {
 
 public:
     using Status = fdcan::Status;
+    using Configuration = typename Backend::Configuration;
+    using Filter = typename Backend::Filter;
     using TxHeader = typename Backend::TxHeader;
     using RxHeader = typename Backend::RxHeader;
     using RxFrame = fdcan::RxFrame;
@@ -60,6 +62,25 @@ public:
         if (const auto st = Backend::bindErrorHandler(&onHardwareError); st != Status::ok) return st;
         Owner::claimed = ready_ = true;
         return Status::ok;
+    }
+
+    [[nodiscard]] static Status readConfig(Configuration& config) noexcept {
+        static_assert(runtimeEnabled, "Fdcan runtime is disabled for this logical port");
+        return ready_ ? Backend::readConfig(config) : Status::error;
+    }
+
+    [[nodiscard]] static Status writeConfig(const Configuration& config) noexcept {
+        static_assert(runtimeEnabled, "Fdcan runtime is disabled for this logical port");
+        if (!ready_) return Status::error;
+        if (active_.load(std::memory_order_acquire)) return Status::busy;
+        return Backend::writeConfig(config);
+    }
+
+    [[nodiscard]] static Status setFilter(const Filter& filter) noexcept {
+        static_assert(runtimeEnabled, "Fdcan runtime is disabled for this logical port");
+        if (!ready_) return Status::error;
+        if (active_.load(std::memory_order_acquire)) return Status::busy;
+        return Backend::setFilter(filter);
     }
 
     [[nodiscard]] static Status start() noexcept {

@@ -29,6 +29,7 @@ class Spi {
 
 public:
     using Status = spi::Status;
+    using Configuration = spi::Config;
     using TransferMode = spi::TransferMode;
     static constexpr std::size_t max_transfer_size = Backend::max_transfer_size;
     Spi() = delete;
@@ -43,6 +44,22 @@ public:
         }
         Owner::claimed = ready_ = true;
         return Status::ok;
+    }
+
+    [[nodiscard]] static Status readConfig(Configuration& config) noexcept {
+        static_assert(runtimeEnabled, "Spi runtime is disabled for this logical port");
+        if (!ready_) return Status::error;
+        peripheral::common::TryLockGuard lock{channel_.mutex};
+        if (!lock.ownsLock()) return Status::busy;
+        return Backend::readConfig(config);
+    }
+
+    [[nodiscard]] static Status writeConfig(const Configuration& config) noexcept {
+        static_assert(runtimeEnabled, "Spi runtime is disabled for this logical port");
+        if (!ready_) return Status::error;
+        peripheral::common::TryLockGuard lock{channel_.mutex};
+        if (!lock.ownsLock() || Backend::busy()) return Status::busy;
+        return Backend::writeConfig(config);
     }
 
     template<TransferMode Mode = TransferMode::blocking, spi::TxBuffer Tx, std::integral Rep,
