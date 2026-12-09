@@ -91,7 +91,7 @@ CREATE_THREAD_STATIC(samplerTask, 1024, nullptr, os::rtos::thread::Priority::nor
 
 ### 2. UART 帧接收、发送与硬件错误自愈
 
-`os::Uart<Id>` 支持空闲单帧（`single_frame`）、定长半满双缓冲流（`flow_frame`）与带超时判帧器的协议帧（`typed_frame`）。读写锁相互独立，可在 `onReceive` 内直接调用 `transmit` 回包，也可在 `onError` 内直接同步调用 `stop()` + `start()` 重启接收：
+`os::Uart<Id>` 支持空闲单帧（`single_frame`）、定长半满双缓冲流（`flow_frame`）与带超时判帧器的协议帧（`typed_frame`）。硬件 RX 错误（`ORE` / `FE` / `NE` / `PE` 等）默认由驱动在接收锁内自动恢复（`ReceiveConfig::auto_recover = true`）；读写锁相互独立，可在 `onReceive` / `onError` 回调内直接调用 `transmit` 发送，但回调内统一禁止同步重入本端口的 `init()` / `start()` / `stop()`：
 
 ```cpp
 using Port = os::Uart<1>;
@@ -102,6 +102,7 @@ const os::uart::ReceiveConfig rxCfg{
     .mode = os::uart::Mode::single_frame,
     .rx_buffer = rxDmaBuf,
     .frame_buffer = frameBuf,
+    // .auto_recover 默认为 true，硬件错误停机后由 UartTask 自动重置并重新挂载接收
 };
 
 InitLate(initUart) {
@@ -109,10 +110,8 @@ InitLate(initUart) {
         (void)Port::transmit<os::TransferMode::dma>(frame, units::time::milliseconds{10});
     });
     Port::onError.connect([](os::uart::Error err) {
-        if (err.kind == os::uart::ErrorKind::hardware) {
-            (void)Port::stop();
-            (void)Port::start<os::TransferMode::dma>(rxCfg);
-        }
+        // 仅做告警计数或状态上报，无需也不可在此同步调用 stop()/start()
+        (void)err;
     });
     if (Port::init() == Port::Status::ok) {
         (void)Port::start<os::TransferMode::dma>(rxCfg);

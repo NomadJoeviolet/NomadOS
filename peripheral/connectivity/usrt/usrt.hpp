@@ -31,88 +31,57 @@ public:
     using Configuration = usrt::Config;
     using TransferMode = usrt::TransferMode;
     static constexpr std::size_t max_transfer_size = Backend::max_transfer_size;
-
     Usrt() = delete;
 
     [[nodiscard]] static Status init() noexcept {
         static_assert(runtimeEnabled, "Usrt runtime is disabled for this logical port");
-        if (!Owner::canClaim(bsp::Peripheral::Usrt, LogicalId)) return Status::error;
-        if (Owner::owns(bsp::Peripheral::Usrt, LogicalId)) return Status::ok;
-        if (!channel_.init(bsp::usrt::UsrtInterruptBackend<Backend>)) return Status::error;
+        if (ready_) return Status::ok;
+        if (Owner::claimed || !channel_.init(bsp::usrt::UsrtInterruptBackend<Backend>)) return Status::error;
         if constexpr (bsp::usrt::UsrtInterruptBackend<Backend>) {
-            const auto st = Backend::bindCompleteHandler(&onComplete);
-            if (st != Status::ok) return st;
+            if (const auto st = Backend::bindCompleteHandler(&onComplete); st != Status::ok) return st;
             if (Backend::bindErrorHandler(&onHardwareError) != Status::ok) return Status::error;
         }
-        Owner::claim(bsp::Peripheral::Usrt, LogicalId);
+        Owner::claimed = ready_ = true;
         return Status::ok;
     }
 
-    [[nodiscard]] static Status readConfig(Configuration& config) noexcept {
-        return Backend::readConfig(config);
-    }
+    [[nodiscard]] static Status readConfig(Configuration& config) noexcept { return Backend::readConfig(config); }
 
     template<TransferMode Mode = TransferMode::blocking, std::integral Rep>
         requires (Mode == TransferMode::blocking || Mode == TransferMode::interrupt || Mode == TransferMode::dma)
     [[nodiscard]] static Status transmit(std::span<const std::uint8_t> tx,
                                          units::time::milliseconds<Rep> timeout) noexcept {
-        static_assert(runtimeEnabled, "Usrt runtime is disabled for this logical port");
         const auto n = static_cast<std::uint16_t>(tx.size());
-        const bool ok = Owner::owns(bsp::Peripheral::Usrt, LogicalId) && validBuffer(tx);
-        if constexpr (Mode == TransferMode::blocking) {
-            return channel_.runBlocking(
-                ok, timeout, &Backend::busy,
-                [&](std::uint32_t ms) { return Backend::transmitBlocking(tx.data(), n, ms); });
-        } else {
-            checkAsync<Mode>();
-            return channel_.runAsync(
-                ok, timeout, &Backend::busy, &Backend::abort, [&] {
-                    if constexpr (Mode == TransferMode::interrupt) return Backend::transmitIT(tx.data(), n);
-                    else return Backend::transmitDMA(tx.data(), n);
-                });
-        }
+        return dispatch<Mode>(validBuffer(tx), timeout, [&]<class B = Backend>(std::uint32_t ms) noexcept {
+            if constexpr (Mode == TransferMode::blocking) return B::transmitBlocking(tx.data(), n, ms);
+            else if constexpr (Mode == TransferMode::interrupt) return B::transmitIT(tx.data(), n);
+            else return B::transmitDMA(tx.data(), n);
+        });
     }
 
     template<TransferMode Mode = TransferMode::blocking, std::integral Rep>
         requires (Mode == TransferMode::blocking || Mode == TransferMode::interrupt || Mode == TransferMode::dma)
     [[nodiscard]] static Status receive(std::span<std::uint8_t> rx,
                                         units::time::milliseconds<Rep> timeout) noexcept {
-        static_assert(runtimeEnabled, "Usrt runtime is disabled for this logical port");
         const auto n = static_cast<std::uint16_t>(rx.size());
-        const bool ok = Owner::owns(bsp::Peripheral::Usrt, LogicalId) && validBuffer(rx);
-        if constexpr (Mode == TransferMode::blocking) {
-            return channel_.runBlocking(
-                ok, timeout, &Backend::busy,
-                [&](std::uint32_t ms) { return Backend::receiveBlocking(rx.data(), n, ms); });
-        } else {
-            checkAsync<Mode>();
-            return channel_.runAsync(
-                ok, timeout, &Backend::busy, &Backend::abort, [&] {
-                    if constexpr (Mode == TransferMode::interrupt) return Backend::receiveIT(rx.data(), n);
-                    else return Backend::receiveDMA(rx.data(), n);
-                });
-        }
+        return dispatch<Mode>(validBuffer(rx), timeout, [&]<class B = Backend>(std::uint32_t ms) noexcept {
+            if constexpr (Mode == TransferMode::blocking) return B::receiveBlocking(rx.data(), n, ms);
+            else if constexpr (Mode == TransferMode::interrupt) return B::receiveIT(rx.data(), n);
+            else return B::receiveDMA(rx.data(), n);
+        });
     }
 
     template<TransferMode Mode = TransferMode::blocking, std::integral Rep>
         requires (Mode == TransferMode::blocking || Mode == TransferMode::interrupt || Mode == TransferMode::dma)
     [[nodiscard]] static Status exchange(std::span<const std::uint8_t> tx, std::span<std::uint8_t> rx,
                                          units::time::milliseconds<Rep> timeout) noexcept {
-        static_assert(runtimeEnabled, "Usrt runtime is disabled for this logical port");
         const auto n = static_cast<std::uint16_t>(tx.size());
-        const bool ok = Owner::owns(bsp::Peripheral::Usrt, LogicalId) && validExchange(tx, rx);
-        if constexpr (Mode == TransferMode::blocking) {
-            return channel_.runBlocking(
-                ok, timeout, &Backend::busy,
-                [&](std::uint32_t ms) { return Backend::exchangeBlocking(tx.data(), rx.data(), n, ms); });
-        } else {
-            checkAsync<Mode>();
-            return channel_.runAsync(
-                ok, timeout, &Backend::busy, &Backend::abort, [&] {
-                    if constexpr (Mode == TransferMode::interrupt) return Backend::exchangeIT(tx.data(), rx.data(), n);
-                    else return Backend::exchangeDMA(tx.data(), rx.data(), n);
-                });
-        }
+        return dispatch<Mode>(validBuffer(tx) && tx.size() == rx.size(), timeout,
+            [&]<class B = Backend>(std::uint32_t ms) noexcept {
+                if constexpr (Mode == TransferMode::blocking) return B::exchangeBlocking(tx.data(), rx.data(), n, ms);
+                else if constexpr (Mode == TransferMode::interrupt) return B::exchangeIT(tx.data(), rx.data(), n);
+                else return B::exchangeDMA(tx.data(), rx.data(), n);
+            });
     }
 
     [[nodiscard]] static bool busy() noexcept { return Backend::busy(); }
@@ -120,24 +89,27 @@ public:
 
 private:
     inline static peripheral::common::SyncChannel<usrt::ErrorFlags> channel_{};
-
-    template<TransferMode Mode>
-    static consteval void checkAsync() noexcept {
-        if constexpr (Mode == TransferMode::dma) {
-            static_assert(bsp::usrt::UsrtDmaBackend<Backend>,
-                          "USRT DMA mode requires HAL DMA and USE_HAL_USART_REGISTER_CALLBACKS=1");
-        } else {
-            static_assert(bsp::usrt::UsrtInterruptBackend<Backend>,
-                          "USRT interrupt mode requires USE_HAL_USART_REGISTER_CALLBACKS=1");
-        }
-    }
+    inline static bool ready_{false};
 
     static bool validBuffer(std::span<const std::uint8_t> b) noexcept {
-        return b.data() != nullptr && !b.empty() && b.size() <= max_transfer_size;
+        return !b.empty() && b.size() <= max_transfer_size;
     }
 
-    static bool validExchange(std::span<const std::uint8_t> tx, std::span<const std::uint8_t> rx) noexcept {
-        return validBuffer(tx) && validBuffer(rx) && tx.size() == rx.size();
+    template<TransferMode Mode, std::integral Rep, class Op>
+    [[nodiscard]] static Status dispatch(bool valid, units::time::milliseconds<Rep> timeout, Op&& op) noexcept {
+        static_assert(runtimeEnabled, "Usrt runtime is disabled for this logical port");
+        const bool ok = ready_ && valid;
+        if constexpr (Mode == TransferMode::blocking) {
+            return channel_.runBlocking(ok, timeout, [&](std::uint32_t ms) noexcept { return op(ms); });
+        } else {
+            if constexpr (Mode == TransferMode::dma)
+                static_assert(bsp::usrt::UsrtDmaBackend<Backend>,
+                              "USRT DMA mode requires HAL DMA and USE_HAL_USART_REGISTER_CALLBACKS=1");
+            else
+                static_assert(bsp::usrt::UsrtInterruptBackend<Backend>,
+                              "USRT interrupt mode requires USE_HAL_USART_REGISTER_CALLBACKS=1");
+            return channel_.runAsync(ok, timeout, &Backend::abort, [&]() noexcept { return op(0u); });
+        }
     }
 
     static void onComplete() noexcept { channel_.onComplete(); }

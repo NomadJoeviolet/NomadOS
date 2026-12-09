@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -30,7 +29,6 @@ using bsp::uart::StopBits;
 using bsp::uart::waitForever;
 
 inline constexpr std::size_t default_rx_buffer_size = 64;
-inline constexpr std::size_t max_rx_buffer_size = 128;
 inline constexpr std::size_t default_ring_buffer_size = 128 * 4;
 
 enum class Mode : std::uint8_t { single_frame, flow_frame, typed_frame };
@@ -51,6 +49,7 @@ struct ReceiveConfig {
     std::span<std::uint8_t> ring_buffer{};
     FrameParser parser{};
     units::time::milliseconds<std::int64_t> frame_timeout{};
+    bool auto_recover{true};
 };
 
 enum class ErrorKind : std::uint8_t { hardware, overflow, parser_error, frame_timeout };
@@ -61,15 +60,4 @@ struct Error {
     ErrorFlags flags{ErrorFlags::none};
 };
 
-namespace detail {
-
-struct RxBlock {
-    std::uint32_t received_at_ms;
-    std::uint16_t size;
-    bool idle_end;
-    bool gap_before;
-    std::array<std::uint8_t, max_rx_buffer_size / 2> data;
-};
-
-} // namespace detail
 } // namespace os::uart

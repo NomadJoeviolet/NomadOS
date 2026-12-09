@@ -36,15 +36,13 @@ public:
 
     [[nodiscard]] static Status init() noexcept {
         static_assert(runtimeEnabled, "Spi runtime is disabled for this logical port");
-        if (!Owner::canClaim(bsp::Peripheral::Spi, LogicalId)) return Status::error;
-        if (Owner::owns(bsp::Peripheral::Spi, LogicalId)) return Status::ok;
-        if (!channel_.init(bsp::spi::SpiInterruptBackend<Backend>)) return Status::error;
+        if (ready_) return Status::ok;
+        if (Owner::claimed || !channel_.init(bsp::spi::SpiInterruptBackend<Backend>)) return Status::error;
         if constexpr (bsp::spi::SpiInterruptBackend<Backend>) {
-            const auto st = Backend::bindCompleteHandler(&onComplete);
-            if (st != Status::ok) return st;
+            if (const auto st = Backend::bindCompleteHandler(&onComplete); st != Status::ok) return st;
             if (Backend::bindErrorHandler(&onHardwareError) != Status::ok) return Status::error;
         }
-        Owner::claim(bsp::Peripheral::Spi, LogicalId);
+        Owner::claimed = ready_ = true;
         return Status::ok;
     }
 
@@ -53,53 +51,29 @@ public:
     template<TransferMode Mode = TransferMode::blocking, spi::TxBuffer Tx, std::integral Rep,
              spi::CsPolicy Cs = spi::NullCsPolicy>
         requires (Mode == TransferMode::blocking || Mode == TransferMode::interrupt || Mode == TransferMode::dma)
-    [[nodiscard]] static Status transmit(Tx&& tx_buf, units::time::milliseconds<Rep> timeout,
-                                         Cs&& cs = {}) noexcept {
-        static_assert(runtimeEnabled, "Spi runtime is disabled for this logical port");
+    [[nodiscard]] static Status transmit(Tx&& tx_buf, units::time::milliseconds<Rep> timeout, Cs&& cs = {}) noexcept {
         using F = spi::FrameOf<Tx>;
         const std::span<const F> tx{tx_buf};
         const auto n = static_cast<std::uint16_t>(tx.size());
-        const bool ok = Owner::owns(bsp::Peripheral::Spi, LogicalId) && validBuffer<F>(tx);
-        if constexpr (Mode == TransferMode::blocking) {
-            return channel_.runBlocking(
-                ok, timeout, &Backend::busy,
-                [&](std::uint32_t ms) noexcept { return Backend::template transmitBlocking<F>(tx.data(), n, ms); },
-                csScope(cs));
-        } else {
-            checkAsync<Mode>();
-            return channel_.runAsync(
-                ok, timeout, &Backend::busy, &Backend::abort,
-                [&]() noexcept {
-                    if constexpr (Mode == TransferMode::interrupt) return Backend::template transmitIT<F>(tx.data(), n);
-                    else return Backend::template transmitDMA<F>(tx.data(), n);
-                }, csScope(cs));
-        }
+        return dispatch<Mode>(validBuffer<F>(tx), timeout, cs, [&]<class B = Backend>(std::uint32_t ms) noexcept {
+            if constexpr (Mode == TransferMode::blocking) return B::template transmitBlocking<F>(tx.data(), n, ms);
+            else if constexpr (Mode == TransferMode::interrupt) return B::template transmitIT<F>(tx.data(), n);
+            else return B::template transmitDMA<F>(tx.data(), n);
+        });
     }
 
     template<TransferMode Mode = TransferMode::blocking, spi::RxBuffer Rx, std::integral Rep,
              spi::CsPolicy Cs = spi::NullCsPolicy>
         requires (Mode == TransferMode::blocking || Mode == TransferMode::interrupt || Mode == TransferMode::dma)
-    [[nodiscard]] static Status receive(Rx&& rx_buf, units::time::milliseconds<Rep> timeout,
-                                        Cs&& cs = {}) noexcept {
-        static_assert(runtimeEnabled, "Spi runtime is disabled for this logical port");
+    [[nodiscard]] static Status receive(Rx&& rx_buf, units::time::milliseconds<Rep> timeout, Cs&& cs = {}) noexcept {
         using F = spi::FrameOf<Rx>;
         const std::span<F> rx{rx_buf};
         const auto n = static_cast<std::uint16_t>(rx.size());
-        const bool ok = Owner::owns(bsp::Peripheral::Spi, LogicalId) && validBuffer<F>(rx);
-        if constexpr (Mode == TransferMode::blocking) {
-            return channel_.runBlocking(
-                ok, timeout, &Backend::busy,
-                [&](std::uint32_t ms) noexcept { return Backend::template receiveBlocking<F>(rx.data(), n, ms); },
-                csScope(cs));
-        } else {
-            checkAsync<Mode>();
-            return channel_.runAsync(
-                ok, timeout, &Backend::busy, &Backend::abort,
-                [&]() noexcept {
-                    if constexpr (Mode == TransferMode::interrupt) return Backend::template receiveIT<F>(rx.data(), n);
-                    else return Backend::template receiveDMA<F>(rx.data(), n);
-                }, csScope(cs));
-        }
+        return dispatch<Mode>(validBuffer<F>(rx), timeout, cs, [&]<class B = Backend>(std::uint32_t ms) noexcept {
+            if constexpr (Mode == TransferMode::blocking) return B::template receiveBlocking<F>(rx.data(), n, ms);
+            else if constexpr (Mode == TransferMode::interrupt) return B::template receiveIT<F>(rx.data(), n);
+            else return B::template receiveDMA<F>(rx.data(), n);
+        });
     }
 
     template<TransferMode Mode = TransferMode::blocking, spi::TxBuffer Tx, spi::RxBuffer Rx,
@@ -108,26 +82,19 @@ public:
                   std::same_as<spi::FrameOf<Tx>, spi::FrameOf<Rx>>)
     [[nodiscard]] static Status exchange(Tx&& tx_buf, Rx&& rx_buf, units::time::milliseconds<Rep> timeout,
                                          Cs&& cs = {}) noexcept {
-        static_assert(runtimeEnabled, "Spi runtime is disabled for this logical port");
         using F = spi::FrameOf<Tx>;
         const std::span<const F> tx{tx_buf};
         const std::span<F> rx{rx_buf};
         const auto n = static_cast<std::uint16_t>(tx.size());
-        const bool ok = Owner::owns(bsp::Peripheral::Spi, LogicalId) && validExchange<F>(tx, rx);
-        if constexpr (Mode == TransferMode::blocking) {
-            return channel_.runBlocking(
-                ok, timeout, &Backend::busy,
-                [&](std::uint32_t ms) noexcept { return Backend::template exchangeBlocking<F>(tx.data(), rx.data(), n, ms); },
-                csScope(cs));
-        } else {
-            checkAsync<Mode>();
-            return channel_.runAsync(
-                ok, timeout, &Backend::busy, &Backend::abort,
-                [&]() noexcept {
-                    if constexpr (Mode == TransferMode::interrupt) return Backend::template exchangeIT<F>(tx.data(), rx.data(), n);
-                    else return Backend::template exchangeDMA<F>(tx.data(), rx.data(), n);
-                }, csScope(cs));
-        }
+        return dispatch<Mode>(validBuffer<F>(tx) && tx.size() == rx.size(), timeout, cs,
+            [&]<class B = Backend>(std::uint32_t ms) noexcept {
+                if constexpr (Mode == TransferMode::blocking)
+                    return B::template exchangeBlocking<F>(tx.data(), rx.data(), n, ms);
+                else if constexpr (Mode == TransferMode::interrupt)
+                    return B::template exchangeIT<F>(tx.data(), rx.data(), n);
+                else
+                    return B::template exchangeDMA<F>(tx.data(), rx.data(), n);
+            });
     }
 
     [[nodiscard]] static bool busy() noexcept { return Backend::busy(); }
@@ -135,27 +102,10 @@ public:
 
 private:
     inline static peripheral::common::SyncChannel<spi::ErrorFlags> channel_{};
-
-    template<TransferMode Mode>
-    static consteval void checkAsync() noexcept {
-        if constexpr (Mode == TransferMode::dma) {
-            static_assert(bsp::spi::SpiDmaBackend<Backend>,
-                          "SPI DMA mode requires HAL DMA and USE_HAL_SPI_REGISTER_CALLBACKS=1");
-        } else {
-            static_assert(bsp::spi::SpiInterruptBackend<Backend>,
-                          "SPI interrupt mode requires USE_HAL_SPI_REGISTER_CALLBACKS=1");
-        }
-    }
+    inline static bool ready_{false};
 
     template<spi::Frame F>
-    static bool validBuffer(std::span<const F> b) noexcept {
-        return b.data() != nullptr && !b.empty() && b.size() <= max_transfer_size;
-    }
-
-    template<spi::Frame F>
-    static bool validExchange(std::span<const F> tx, std::span<F> rx) noexcept {
-        return validBuffer<F>(tx) && validBuffer<F>(rx) && tx.size() == rx.size();
-    }
+    static bool validBuffer(std::span<const F> b) noexcept { return !b.empty() && b.size() <= max_transfer_size; }
 
     template<spi::CsPolicy Cs>
     static auto csScope(Cs& cs) noexcept {
@@ -166,6 +116,24 @@ private:
             Guard guard{cs};
             return step();
         };
+    }
+
+    template<TransferMode Mode, std::integral Rep, spi::CsPolicy Cs, class Op>
+    [[nodiscard]] static Status dispatch(bool valid, units::time::milliseconds<Rep> timeout,
+                                         Cs& cs, Op&& op) noexcept {
+        static_assert(runtimeEnabled, "Spi runtime is disabled for this logical port");
+        const bool ok = ready_ && valid;
+        if constexpr (Mode == TransferMode::blocking) {
+            return channel_.runBlocking(ok, timeout, [&](std::uint32_t ms) noexcept { return op(ms); }, csScope(cs));
+        } else {
+            if constexpr (Mode == TransferMode::dma)
+                static_assert(bsp::spi::SpiDmaBackend<Backend>,
+                              "SPI DMA mode requires HAL DMA and USE_HAL_SPI_REGISTER_CALLBACKS=1");
+            else
+                static_assert(bsp::spi::SpiInterruptBackend<Backend>,
+                              "SPI interrupt mode requires USE_HAL_SPI_REGISTER_CALLBACKS=1");
+            return channel_.runAsync(ok, timeout, &Backend::abort, [&]() noexcept { return op(0u); }, csScope(cs));
+        }
     }
 
     static void onComplete() noexcept { channel_.onComplete(); }

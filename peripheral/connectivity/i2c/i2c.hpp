@@ -40,17 +40,14 @@ public:
 
     [[nodiscard]] static Status init() noexcept {
         static_assert(runtimeEnabled, "I2c runtime is disabled for this logical port");
-        if (!Owner::canClaim(bsp::Peripheral::I2c, LogicalId)) return Status::error;
-        if (Owner::owns(bsp::Peripheral::I2c, LogicalId)) return Status::ok;
-        if (!channel_.init(bsp::i2c::I2cInterruptBackend<Backend>)) return Status::error;
+        if (ready_) return Status::ok;
+        if (Owner::claimed || !channel_.init(bsp::i2c::I2cInterruptBackend<Backend>)) return Status::error;
         if constexpr (bsp::i2c::I2cInterruptBackend<Backend>) {
-            auto st = Backend::bindCompleteHandler(&onComplete);
-            if (st != Status::ok) return st;
-            st = Backend::bindErrorHandler(&onHardwareError);
-            if (st != Status::ok) return st;
+            if (const auto st = Backend::bindCompleteHandler(&onComplete); st != Status::ok) return st;
+            if (const auto st = Backend::bindErrorHandler(&onHardwareError); st != Status::ok) return st;
             if (Backend::bindAbortHandler(&onAbort) != Status::ok) return Status::error;
         }
-        Owner::claim(bsp::Peripheral::I2c, LogicalId);
+        Owner::claimed = ready_ = true;
         return Status::ok;
     }
 
@@ -60,9 +57,7 @@ public:
     [[nodiscard]] static Status probe(Address address, units::time::milliseconds<Rep> timeout,
                                       std::uint32_t trials = 1) noexcept {
         static_assert(runtimeEnabled, "I2c runtime is disabled for this logical port");
-        return channel_.runBlocking(
-            Owner::owns(bsp::Peripheral::I2c, LogicalId) && trials != 0u,
-            timeout, &Backend::busy,
+        return channel_.runBlocking(ready_, timeout,
             [&](std::uint32_t ms) noexcept { return Backend::probeBlocking(address, trials, ms); });
     }
 
@@ -71,20 +66,12 @@ public:
     [[nodiscard]] static Status write(Address address, std::span<const std::uint8_t> tx,
                                       units::time::milliseconds<Rep> timeout,
                                       AddressPolicy policy = AddressPolicy::standard_only) noexcept {
-        static_assert(runtimeEnabled, "I2c runtime is disabled for this logical port");
         const auto n = static_cast<std::uint16_t>(tx.size());
-        const bool ok = Owner::owns(bsp::Peripheral::I2c, LogicalId) && validBuffer(tx);
-        if constexpr (Mode == TransferMode::blocking) {
-            return channel_.runBlocking(ok, timeout, &Backend::busy,
-                [&](std::uint32_t ms) noexcept { return Backend::writeBlocking(address, tx.data(), n, ms, policy); });
-        } else {
-            checkAsync<Mode>();
-            return runAsync(ok, timeout, address, {}, false,
-                [&]() noexcept {
-                    if constexpr (Mode == TransferMode::interrupt) return Backend::writeIT(address, tx.data(), n, policy);
-                    else return Backend::writeDMA(address, tx.data(), n, policy);
-                });
-        }
+        return dispatch<Mode>(validBuffer(tx), address, timeout, [&]<class B = Backend>(std::uint32_t ms) noexcept {
+            if constexpr (Mode == TransferMode::blocking) return B::writeBlocking(address, tx.data(), n, ms, policy);
+            else if constexpr (Mode == TransferMode::interrupt) return B::writeIT(address, tx.data(), n, policy);
+            else return B::writeDMA(address, tx.data(), n, policy);
+        });
     }
 
     template<TransferMode Mode = TransferMode::blocking, std::integral Rep>
@@ -92,20 +79,12 @@ public:
     [[nodiscard]] static Status read(Address address, std::span<std::uint8_t> rx,
                                      units::time::milliseconds<Rep> timeout,
                                      AddressPolicy policy = AddressPolicy::standard_only) noexcept {
-        static_assert(runtimeEnabled, "I2c runtime is disabled for this logical port");
         const auto n = static_cast<std::uint16_t>(rx.size());
-        const bool ok = Owner::owns(bsp::Peripheral::I2c, LogicalId) && validBuffer(rx);
-        if constexpr (Mode == TransferMode::blocking) {
-            return channel_.runBlocking(ok, timeout, &Backend::busy,
-                [&](std::uint32_t ms) noexcept { return Backend::readBlocking(address, rx.data(), n, ms, policy); });
-        } else {
-            checkAsync<Mode>();
-            return runAsync(ok, timeout, address, {}, false,
-                [&]() noexcept {
-                    if constexpr (Mode == TransferMode::interrupt) return Backend::readIT(address, rx.data(), n, policy);
-                    else return Backend::readDMA(address, rx.data(), n, policy);
-                });
-        }
+        return dispatch<Mode>(validBuffer(rx), address, timeout, [&]<class B = Backend>(std::uint32_t ms) noexcept {
+            if constexpr (Mode == TransferMode::blocking) return B::readBlocking(address, rx.data(), n, ms, policy);
+            else if constexpr (Mode == TransferMode::interrupt) return B::readIT(address, rx.data(), n, policy);
+            else return B::readDMA(address, rx.data(), n, policy);
+        });
     }
 
     template<TransferMode Mode = TransferMode::blocking, std::integral Rep>
@@ -113,21 +92,15 @@ public:
     [[nodiscard]] static Status writeRegister(Address address, std::uint16_t reg, RegisterAddressSize reg_size,
                                               std::span<const std::uint8_t> tx,
                                               units::time::milliseconds<Rep> timeout) noexcept {
-        static_assert(runtimeEnabled, "I2c runtime is disabled for this logical port");
         const auto n = static_cast<std::uint16_t>(tx.size());
-        const bool ok = Owner::owns(bsp::Peripheral::I2c, LogicalId) && validBuffer(tx);
-        if constexpr (Mode == TransferMode::blocking) {
-            return channel_.runBlocking(ok, timeout, &Backend::busy,
-                [&](std::uint32_t ms) noexcept { return Backend::writeRegisterBlocking(address, reg, reg_size, tx.data(), n, ms); });
-        } else {
-            checkAsync<Mode>();
-            return runAsync(ok, timeout, address, {}, false,
-                [&]() noexcept {
-                    if constexpr (Mode == TransferMode::interrupt)
-                        return Backend::writeRegisterIT(address, reg, reg_size, tx.data(), n);
-                    else return Backend::writeRegisterDMA(address, reg, reg_size, tx.data(), n);
-                });
-        }
+        return dispatch<Mode>(validBuffer(tx), address, timeout, [&]<class B = Backend>(std::uint32_t ms) noexcept {
+            if constexpr (Mode == TransferMode::blocking)
+                return B::writeRegisterBlocking(address, reg, reg_size, tx.data(), n, ms);
+            else if constexpr (Mode == TransferMode::interrupt)
+                return B::writeRegisterIT(address, reg, reg_size, tx.data(), n);
+            else
+                return B::writeRegisterDMA(address, reg, reg_size, tx.data(), n);
+        });
     }
 
     template<TransferMode Mode = TransferMode::blocking, std::integral Rep>
@@ -135,21 +108,15 @@ public:
     [[nodiscard]] static Status readRegister(Address address, std::uint16_t reg, RegisterAddressSize reg_size,
                                              std::span<std::uint8_t> rx,
                                              units::time::milliseconds<Rep> timeout) noexcept {
-        static_assert(runtimeEnabled, "I2c runtime is disabled for this logical port");
         const auto n = static_cast<std::uint16_t>(rx.size());
-        const bool ok = Owner::owns(bsp::Peripheral::I2c, LogicalId) && validBuffer(rx);
-        if constexpr (Mode == TransferMode::blocking) {
-            return channel_.runBlocking(ok, timeout, &Backend::busy,
-                [&](std::uint32_t ms) noexcept { return Backend::readRegisterBlocking(address, reg, reg_size, rx.data(), n, ms); });
-        } else {
-            checkAsync<Mode>();
-            return runAsync(ok, timeout, address, {}, false,
-                [&]() noexcept {
-                    if constexpr (Mode == TransferMode::interrupt)
-                        return Backend::readRegisterIT(address, reg, reg_size, rx.data(), n);
-                    else return Backend::readRegisterDMA(address, reg, reg_size, rx.data(), n);
-                });
-        }
+        return dispatch<Mode>(validBuffer(rx), address, timeout, [&]<class B = Backend>(std::uint32_t ms) noexcept {
+            if constexpr (Mode == TransferMode::blocking)
+                return B::readRegisterBlocking(address, reg, reg_size, rx.data(), n, ms);
+            else if constexpr (Mode == TransferMode::interrupt)
+                return B::readRegisterIT(address, reg, reg_size, rx.data(), n);
+            else
+                return B::readRegisterDMA(address, reg, reg_size, rx.data(), n);
+        });
     }
 
     template<TransferMode Mode = TransferMode::interrupt, std::integral Rep>
@@ -157,14 +124,10 @@ public:
     [[nodiscard]] static Status writeRead(Address address, std::span<const std::uint8_t> tx,
                                           std::span<std::uint8_t> rx,
                                           units::time::milliseconds<Rep> timeout) noexcept {
-        static_assert(runtimeEnabled, "I2c runtime is disabled for this logical port");
         checkAsync<Mode>();
         const auto n = static_cast<std::uint16_t>(tx.size());
-        return runAsync(
-            Owner::owns(bsp::Peripheral::I2c, LogicalId) &&
-                validBuffer(tx) && validBuffer(rx),
-            timeout, address, rx, Mode == TransferMode::dma,
-            [&]() noexcept {
+        return runAsync(ready_ && validBuffer(tx) && validBuffer(rx), timeout, address, rx,
+            Mode == TransferMode::dma, [&]() noexcept {
                 if constexpr (Mode == TransferMode::interrupt) return Backend::writeSequentialFirstIT(address, tx.data(), n);
                 else return Backend::writeSequentialFirstDMA(address, tx.data(), n);
             });
@@ -177,23 +140,36 @@ private:
     static constexpr std::uint32_t abort_grace_ms = 5u;
 
     inline static peripheral::common::SyncChannel<i2c::ErrorFlags> channel_{};
+    inline static bool ready_{false};
     inline static Address second_addr_{};
     inline static std::uint8_t* second_rx_{};
     inline static std::uint16_t second_size_{};
     inline static bool second_dma_{};
 
     static bool validBuffer(std::span<const std::uint8_t> b) noexcept {
-        return b.data() != nullptr && !b.empty() && b.size() <= max_transfer_size;
+        return !b.empty() && b.size() <= max_transfer_size;
     }
 
     template<TransferMode Mode>
     static consteval void checkAsync() noexcept {
-        if constexpr (Mode == TransferMode::dma) {
+        if constexpr (Mode == TransferMode::dma)
             static_assert(bsp::i2c::I2cDmaBackend<Backend>,
                           "I2C DMA mode requires HAL DMA and USE_HAL_I2C_REGISTER_CALLBACKS=1");
-        } else {
+        else
             static_assert(bsp::i2c::I2cInterruptBackend<Backend>,
                           "I2C interrupt mode requires USE_HAL_I2C_REGISTER_CALLBACKS=1");
+    }
+
+    template<TransferMode Mode, std::integral Rep, class Op>
+    [[nodiscard]] static Status dispatch(bool valid, Address address,
+                                         units::time::milliseconds<Rep> timeout, Op&& op) noexcept {
+        static_assert(runtimeEnabled, "I2c runtime is disabled for this logical port");
+        const bool ok = ready_ && valid;
+        if constexpr (Mode == TransferMode::blocking) {
+            return channel_.runBlocking(ok, timeout, [&](std::uint32_t ms) noexcept { return op(ms); });
+        } else {
+            checkAsync<Mode>();
+            return runAsync(ok, timeout, address, {}, false, [&]() noexcept { return op(0u); });
         }
     }
 
@@ -201,9 +177,9 @@ private:
     [[nodiscard]] static Status runAsync(bool ready_and_valid, units::time::milliseconds<Rep> timeout,
                                          Address address, std::span<std::uint8_t> next_rx,
                                          bool next_dma, StartFn&& start_fn) noexcept {
+        static_assert(runtimeEnabled, "I2c runtime is disabled for this logical port");
         return peripheral::common::withTimedLock(ready_and_valid, channel_.mutex, timeout,
             [&](std::uint32_t rem_ms) noexcept -> Status {
-                if (Backend::busy()) return Status::busy;
                 (void)channel_.done.acquireFromThread(rtos::Tick{0});
                 channel_.clearError();
                 second_addr_ = address;
@@ -215,21 +191,15 @@ private:
                     second_rx_ = nullptr;
                     return st;
                 }
-                if (channel_.done.acquireFromThread(units::time::milliseconds<std::uint32_t>{rem_ms})) {
+                if (channel_.done.acquireFromThread(units::time::milliseconds<std::uint32_t>{rem_ms}))
                     return channel_.readError() == i2c::ErrorFlags::none ? Status::ok : Status::error;
-                }
                 {
                     const rtos::CriticalSection guard;
                     second_rx_ = nullptr;
                 }
                 (void)channel_.done.acquireFromThread(rtos::Tick{0});
-                if constexpr (bsp::i2c::I2cInterruptBackend<Backend>) {
-                    if (Backend::abortIT(address) == Status::ok) {
-                        (void)channel_.done.acquireFromThread(
-                            units::time::milliseconds<std::uint32_t>{abort_grace_ms});
-                    }
-                }
-                (void)channel_.done.acquireFromThread(rtos::Tick{0});
+                if (Backend::abortIT(address) == Status::ok)
+                    (void)channel_.done.acquireFromThread(units::time::milliseconds<std::uint32_t>{abort_grace_ms});
                 return Status::timeout;
             });
     }
@@ -249,8 +219,7 @@ private:
             if constexpr (bsp::i2c::I2cDmaBackend<Backend>)
                 st = Backend::readSequentialLastDMA(second_addr_, rx, second_size_);
         } else {
-            if constexpr (bsp::i2c::I2cInterruptBackend<Backend>)
-                st = Backend::readSequentialLastIT(second_addr_, rx, second_size_);
+            st = Backend::readSequentialLastIT(second_addr_, rx, second_size_);
         }
         if (st == Status::ok) return;
         const auto hw_err = Backend::getError();

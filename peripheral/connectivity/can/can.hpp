@@ -21,17 +21,12 @@
 
 namespace os {
 
-// 中断版沿用加入线程前的收发流程：只保留 TX 软件队列，不创建通信线程。
-// HAL/RTOS 初始化后，在任务中串行调用 init/start/stop；订阅须在启动前建立。
-// RX 与错误 Signal 在 ISR 同步执行，订阅者须非阻塞，不修改订阅或重入生命周期。
-// 同端口 ISR 不嵌套；访问发送和共享反馈的 ISR 须符合 FreeRTOS 优先级约束。
+// 中断直驱版：只保留 TX 软件队列，不创建通信线程；RX 与错误 Signal 在 ISR 中同步分发。
 template<std::size_t LogicalId>
 class Can {
     using Backend = typename bsp::CanPortTraits<LogicalId>::Backend;
-    static_assert(bsp::can::CanConfigurationBackend<Backend>,
-                  "Can requires a CAN backend");
+    static_assert(bsp::can::CanConfigurationBackend<Backend>, "Can requires a CAN backend");
     using Owner = peripheral::common::ResourceOwner<Backend::physical_resource>;
-
     static_assert((NOMADOS_CAN_RUNTIME_MASK & ~0xEu) == 0u,
                   "NOMADOS_CAN_RUNTIME_MASK selects logical CAN ports 1..3");
     static constexpr bool runtimeEnabled = LogicalId >= 1 && LogicalId <= 3 &&
@@ -45,72 +40,45 @@ public:
     using RxFrame = can::RxFrame;
     static constexpr std::size_t max_payload_size = Backend::max_payload_size;
 
-    // 帧引用只在本次同步分发期间有效，需要长期保存时由订阅者复制。
     inline static Signal<const RxFrame&> onReceive{};
     inline static Signal<can::Error> onError{};
 
     Can() = delete;
 
-    // 只绑定已有 HAL 回调；不创建线程、队列或开启硬件通知。
     [[nodiscard]] static Status init() noexcept {
         static_assert(runtimeEnabled, "Can runtime is disabled for this logical port");
-        if (!Owner::canClaim(bsp::Peripheral::Can, LogicalId)) return Status::error;
-        if (Owner::owns(bsp::Peripheral::Can, LogicalId)) return Status::ok;
-        auto status = Backend::bindRxFifo0Handler(&onRxFifo0);
-        if (status != Status::ok) return status;
-
-        status = Backend::bindRxFifo1Handler(&onRxFifo1);
-        if (status != Status::ok) return status;
-
-        status = Backend::bindTxCompleteHandler(&onTxComplete);
-        if (status != Status::ok) return status;
-
-        status = Backend::bindErrorHandler(&onHardwareError);
-        if (status == Status::ok) Owner::claim(bsp::Peripheral::Can, LogicalId);
-        return status;
+        if (ready_) return Status::ok;
+        if (Owner::claimed) return Status::error;
+        if (const auto st = Backend::bindRxFifo0Handler(&onRxFifo0); st != Status::ok) return st;
+        if (const auto st = Backend::bindRxFifo1Handler(&onRxFifo1); st != Status::ok) return st;
+        if (const auto st = Backend::bindTxCompleteHandler(&onTxComplete); st != Status::ok) return st;
+        if (const auto st = Backend::bindErrorHandler(&onHardwareError); st != Status::ok) return st;
+        Owner::claimed = ready_ = true;
+        return Status::ok;
     }
 
-    [[nodiscard]] static Status readConfig(Configuration& config) noexcept {
-        return Backend::readConfig(config);
-    }
+    [[nodiscard]] static Status readConfig(Configuration& config) noexcept { return Backend::readConfig(config); }
+    [[nodiscard]] static Status writeConfig(const Configuration& config) noexcept { return Backend::writeConfig(config); }
 
-    [[nodiscard]] static Status writeConfig(const Configuration& config) noexcept {
-        return Backend::writeConfig(config);
-    }
-
-    // 每次启动先丢弃软件发送缓存，再启动硬件；失败也不恢复旧帧。
-    // 生命周期由任务串行安排，不得与收发交错。
     [[nodiscard]] static Status start() noexcept {
         static_assert(runtimeEnabled, "Can runtime is disabled for this logical port");
-        if (!Owner::owns(bsp::Peripheral::Can, LogicalId)) return Status::error;
-        if (!tx_queue_.init()) return Status::error;
-        if (!tx_queue_.reset()) return Status::error;
+        if (!ready_ || !tx_queue_.init() || !tx_queue_.reset()) return Status::error;
         return Backend::start();
     }
 
-    [[nodiscard]] static Status stop() noexcept {
-        return Owner::owns(bsp::Peripheral::Can, LogicalId) ? Backend::stop() : Status::error;
-    }
+    [[nodiscard]] static Status stop() noexcept { return ready_ ? Backend::stop() : Status::error; }
 
     // 优先补投旧帧，不能直发时入队；满时淘汰最旧的软件待发帧。
-    // 载荷先补齐为八字节；ok 表示硬件或软件队列接纳。
-    [[nodiscard]] static Status transmit(const TxHeader& header,
-                                        const std::uint8_t* data) noexcept {
-        if (!can::isValidCanFrame(header) ||
-            (header.length > 0U && data == nullptr)) {
-            return Status::error;
-        }
+    [[nodiscard]] static Status transmit(const TxHeader& header, const std::uint8_t* data) noexcept {
+        const bool has_data = (header.frame_type == can::FrameType::data && header.length > 0U);
+        if (!can::isValidCanFrame(header) || (has_data && data == nullptr)) return Status::error;
         TxFrame frame{header, {}};
-        if (header.length > 0U) {
-            std::copy_n(data, header.length, frame.data.begin());
-        }
+        if (has_data) std::copy_n(data, header.length, frame.data.begin());
+
         const rtos::CriticalSection guard;
         drainTx();
         if (tx_queue_.empty() && txFree() > 0U &&
-            transmitDirect(frame.header, frame.data.data()) == Status::ok) {
-            return Status::ok;
-        }
-
+            Backend::transmit(frame.header, frame.data.data()) == Status::ok) return Status::ok;
         if (tx_queue_.full()) {
             TxFrame discarded{};
             if (!tx_queue_.receive(discarded, 0U)) return Status::error;
@@ -118,28 +86,14 @@ public:
         return tx_queue_.send(frame, 0U) ? Status::ok : Status::error;
     }
 
-    // 直接读取不会触发 Signal；不得与 RX ISR 竞争同一个 FIFO。
-    // data 的可写容量至少为 max_payload_size。
-    [[nodiscard]] static Status receive(can::RxLocation location, RxHeader& header,
-                                       std::uint8_t* data) noexcept {
+    [[nodiscard]] static Status receive(can::RxLocation location, RxHeader& header, std::uint8_t* data) noexcept {
         return Backend::receive(location, header, data);
     }
 
-    [[nodiscard]] static std::uint32_t txFree() noexcept {
-        return Backend::txFree();
-    }
-
-    [[nodiscard]] static std::uint32_t rxPending(can::RxLocation location) noexcept {
-        return Backend::rxPending(location);
-    }
-
-    [[nodiscard]] static std::uint32_t rxFree(can::RxLocation location) noexcept {
-        return Backend::rxFree(location);
-    }
-
-    [[nodiscard]] static can::ErrorFlags getError() noexcept {
-        return Backend::getError();
-    }
+    [[nodiscard]] static std::uint32_t txFree() noexcept { return Backend::txFree(); }
+    [[nodiscard]] static std::uint32_t rxPending(can::RxLocation loc) noexcept { return Backend::rxPending(loc); }
+    [[nodiscard]] static std::uint32_t rxFree(can::RxLocation loc) noexcept { return Backend::rxFree(loc); }
+    [[nodiscard]] static can::ErrorFlags getError() noexcept { return Backend::getError(); }
 
 private:
     struct TxFrame {
@@ -148,19 +102,12 @@ private:
     };
 
     inline static rtos::MessageQueue<TxFrame, 12> tx_queue_{};
-
-    [[nodiscard]] static Status transmitDirect(const TxHeader& header,
-                                               const std::uint8_t* data) noexcept {
-        return Backend::transmit(header, data);
-    }
+    inline static bool ready_{false};
 
     static void drainTx() noexcept {
-        while (!tx_queue_.empty() && txFree() > 0U) {
-            TxFrame frame{};
-            if (!tx_queue_.peek(frame, 0U)) return;
-            if (transmitDirect(frame.header, frame.data.data()) != Status::ok) return;
-            // 硬件接纳成功后才释放软件槽位；失败保留队首。
-            if (!tx_queue_.receive(frame, 0U)) return;
+        TxFrame frame{};
+        while (txFree() > 0U && tx_queue_.receive(frame, 0U)) {
+            if (Backend::transmit(frame.header, frame.data.data()) != Status::ok) return;
         }
     }
 
@@ -174,18 +121,12 @@ private:
     }
 
     static void onHardwareError(can::ErrorFlags flags) {
-        if (flags == can::ErrorFlags::none) return;
-        onError.emit({Status::error, flags});
+        if (flags != can::ErrorFlags::none) onError.emit({Status::error, flags});
     }
 
     static void onRxFifo0() { drainRx(can::RxLocation::FIFO0); }
     static void onRxFifo1() { drainRx(can::RxLocation::FIFO1); }
-
-    // 仅从 TX ISR 调用：硬件邮箱已经释放，直接补投软件队列。
-    // 任务发送已屏蔽此 ISR，同端口 ISR 不嵌套，无需再添加临界区。
-    static void onTxComplete() noexcept {
-        drainTx();
-    }
+    static void onTxComplete() noexcept { drainTx(); }
 };
 
 } // namespace os
