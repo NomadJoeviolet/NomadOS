@@ -114,10 +114,10 @@ private:
         } else {
             if constexpr (Mode == TransferMode::dma)
                 static_assert(bsp::usrt::UsrtDmaBackend<Backend>,
-                              "USRT DMA mode requires HAL DMA and USE_HAL_USART_REGISTER_CALLBACKS=1");
+                              "USRT DMA mode requires DMA and interrupt callback support");
             else
                 static_assert(bsp::usrt::UsrtInterruptBackend<Backend>,
-                              "USRT interrupt mode requires USE_HAL_USART_REGISTER_CALLBACKS=1");
+                              "USRT interrupt mode requires interrupt callback support");
             return channel_.runAsync(ok, timeout, &Backend::abort, [&]() noexcept { return op(0u); });
         }
     }

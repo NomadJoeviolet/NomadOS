@@ -138,10 +138,10 @@ private:
         } else {
             if constexpr (Mode == TransferMode::dma)
                 static_assert(bsp::spi::SpiDmaBackend<Backend>,
-                              "SPI DMA mode requires HAL DMA and USE_HAL_SPI_REGISTER_CALLBACKS=1");
+                              "SPI DMA mode requires DMA and interrupt callback support");
             else
                 static_assert(bsp::spi::SpiInterruptBackend<Backend>,
-                              "SPI interrupt mode requires USE_HAL_SPI_REGISTER_CALLBACKS=1");
+                              "SPI interrupt mode requires interrupt callback support");
             return channel_.runAsync(ok, timeout, &Backend::abort, [&]() noexcept { return op(0u); }, csScope(cs));
         }
     }

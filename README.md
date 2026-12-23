@@ -38,7 +38,7 @@ NomadOS/
 1. `InitPreCore` -> `bsp::initCore()` -> 初始化内核并启动最高优先级（`15`）`startup` 线程；
 2. `InitPostCore` -> `InitPreDevice` -> `bsp::initPeripherals()`（CubeMX `MX_*_Init`）-> `InitDevice` -> `InitPostDevice` -> `InitPreEnv`；
 3. 执行唯一一次 C++ 全局构造（`__libc_init_array`）；
-4. `InitEnv`（`CREATE_THREAD_STATIC` 在此创建任务并立即暂挂登记）-> `InitPostEnv` -> `InitLate`（完成队列、信号订阅与外设启动）；
+4. `InitEnv`（`CREATE_THREAD_STATIC` 在此创建任务并立即暂挂登记）-> `InitPostEnv`（完成队列/互斥锁/信号量初始化与 `Signal::connect` 订阅）-> `InitLate`（统一执行受管外设 `init()` 与 `start()`）；
 5. 统一唤醒放行所有已登记的工作线程，`startup` 线程自销毁退出，避免高优先级任务在其他模块尚未完成 `InitLate` 时提前抢占运行。
 
 ## 线程优先级
@@ -70,10 +70,10 @@ NomadOS/
 #include "NomadOS/NomadOS.hpp"
 
 namespace {
-os::rtos::MessageQueue<std::uint32_t, 8> sampleQueue{};
+constinit os::rtos::MessageQueue<std::uint32_t, 8> sampleQueue{};
 
-InitLate(initResources) {
-    (void)sampleQueue.init();
+InitPostEnv(initResources) {
+    if (!sampleQueue.init()) os::panic("sampleQueue init failed");
 }
 
 CREATE_THREAD_STATIC(samplerTask, 1024, nullptr, os::rtos::thread::Priority::normal) {
@@ -105,7 +105,7 @@ const os::uart::ReceiveConfig rxCfg{
     // .auto_recover 默认为 true，硬件错误停机后由 UartTask 自动重置并重新挂载接收
 };
 
-InitLate(initUart) {
+InitPostEnv(bindUart) {
     Port::onReceive.connect([](std::span<const std::uint8_t> frame) {
         (void)Port::transmit<os::TransferMode::dma>(frame, units::time::milliseconds{10});
     });
@@ -113,6 +113,9 @@ InitLate(initUart) {
         // 仅做告警计数或状态上报，无需也不可在此同步调用 stop()/start()
         (void)err;
     });
+}
+
+InitLate(startUart) {
     if (Port::init() == Port::Status::ok) {
         (void)Port::start<os::TransferMode::dma>(rxCfg);
     }
@@ -126,12 +129,15 @@ InitLate(initUart) {
 ```cpp
 using CanBus = os::Fdcan<1>;
 
-InitLate(initCan) {
+InitPostEnv(bindCan) {
     CanBus::onReceive.connect([](const os::fdcan::RxFrame& frame) {
         if (frame.header.id == 0x201U) {
             // 处理反馈数据 frame.data
         }
     });
+}
+
+InitLate(startCan) {
     if (CanBus::init() == CanBus::Status::ok) {
         (void)CanBus::start();
     }
@@ -180,6 +186,8 @@ void readRegister(std::uint8_t reg, std::uint8_t& value) {
 | `NOMADOS_CAN_THREAD_STACK_BASE_BYTES` | `1024` | 队列版共享 `CanTask` 静态栈字节数 |
 | `NOMADOS_{UART,FDCAN,CAN}_THREAD_PRIORITY` | `Priority::COMM` | 对应共享通信工作线程优先级 |
 | `NOMADOS_STARTUP_MAX_THREADS` | `16` | 启动期间最多暂挂的工作线程数量 |
+
+此外可通过 CMake 选项 `-DNOMADOS_RTOS_DYNAMIC_THREADS=ON`（默认 `OFF`，即 `0 B` 内核动态堆）启用 `DynamicThread` 与 FreeRTOS `heap_4`，并通过 `-DNOMADOS_RTOS_HEAP_BYTES=<字节数>`（默认 `24576`）指定内核堆容量。
 
 端口掩码定向覆盖示例：
 - 仅开放单口：`NOMADOS_UART_RUNTIME_MASK=(1u<<10)`

@@ -199,10 +199,10 @@ private:
     static consteval void checkAsync() noexcept {
         if constexpr (Mode == TransferMode::dma)
             static_assert(bsp::uart::UartDmaBackend<Backend>,
-                          "UART DMA mode requires HAL DMA and USE_HAL_UART_REGISTER_CALLBACKS=1");
+                          "UART DMA mode requires DMA and interrupt callback support");
         else
             static_assert(bsp::uart::UartInterruptBackend<Backend>,
-                          "UART interrupt mode requires USE_HAL_UART_REGISTER_CALLBACKS=1");
+                          "UART interrupt mode requires interrupt callback support");
     }
 
     static void emitFrameError(uart::ErrorKind kind) {
