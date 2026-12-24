@@ -18,7 +18,13 @@ struct StaticControl {
 };
 
 struct Storage {
-    os::rtos::thread::Config config{};
+    // Zero-initialize placeholder priority so uninitialized StaticThread stays in .bss.
+    os::rtos::thread::Config config{
+        .name = nullptr,
+        .priority = os::rtos::thread::Priority{},
+        .entry = nullptr,
+        .argument = nullptr,
+    };
     std::size_t stackBytes{};
     layout::StackWord* stack{};
     StaticControl* control{};
