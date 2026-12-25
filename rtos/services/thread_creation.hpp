@@ -14,7 +14,6 @@
 #define NOMADOS_DEFINE_THREAD(threadType, threadObject, stackBytes, threadArg, threadPriority)  \
     static constinit threadType<(stackBytes)> threadObject{};                                   \
     static void nomados_entry_##threadObject(void*) noexcept;                                   \
-    static void nomados_create_##threadObject() noexcept;                                       \
     InitEnv(nomados_create_##threadObject) {                                                    \
         if (!threadObject.init({.name = #threadObject,                                          \
                                 .priority = (threadPriority),                                   \

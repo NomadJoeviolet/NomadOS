@@ -33,13 +33,26 @@ NomadOS/
 
 ## 分阶段启动时序
 
-`core/startup/main.cpp` 提供全固件唯一的 `main()`，通过链接段 `.nomados_init.*` 按固定顺序推进启动：
+`core/startup/main.cpp` 提供全固件唯一的 `main()`，通过链接段 `.nomados_init.*` 按 `(阶段号, 优先级)` 升序推进启动。每个 `Init*` 宏均支持 `InitXxx(name)`（默认优先级 `50`）、`InitXxx(prio)` 与 `InitXxx(name, prio)` 三种写法（优先级取值 `0..99`，数值越小越先执行；也可用 `NOMADOS_INIT_AT(fn, stage, [prio])` 插入自定义两位数阶段）：
 
-1. `InitPreCore` -> `bsp::initCore()` -> 初始化内核并启动最高优先级（`15`）`startup` 线程；
-2. `InitPostCore` -> `InitPreDevice` -> `bsp::initPeripherals()`（CubeMX `MX_*_Init`）-> `InitDevice` -> `InitPostDevice` -> `InitPreEnv`；
-3. 执行唯一一次 C++ 全局构造（`__libc_init_array`）；
-4. `InitEnv`（`CREATE_THREAD_STATIC` 在此创建任务并立即暂挂登记）-> `InitPostEnv`（完成队列/互斥锁/信号量初始化与 `Signal::connect` 订阅）-> `InitLate`（统一执行受管外设 `init()` 与 `start()`）；
-5. 统一唤醒放行所有已登记的工作线程，`startup` 线程自销毁退出，避免高优先级任务在其他模块尚未完成 `InitLate` 时提前抢占运行。
+| 阶段 / 注册宏 | 流程归属 | 阶段号 | 运行上下文 | 职责说明与开发约束 |
+|---|---|:---:|---|---|
+| 上电复位引导 | 系统自动 | — | 主栈 `MSP` | `Reset_Handler` 清零 `.bss`、搬运多域 `.data`（跳过早期构造），经 `main()` 进入 `os::start()` |
+| `InitPreCore` | 开发者钩子 | `10` | 主栈 `MSP` | 读复位源、查 `NOINIT` 标志或安全引脚兜底；调度器未启动，仅 `CriticalSection` 可用 |
+| `InitCore` | 系统 + 钩子 | `15` | `MSP` -> `PSP` | 执行 `bsp::initCore()`（MPU/HAL/时钟树）、`Kernel::initialize()`（DWT）与本阶段钩子（适合 Bootloader 满主频验签跳 App），最后 `Kernel::start()` 拉起 `15` 级 `startup` 线程 |
+| `InitPostCore` | 开发者钩子 | `20` | `startup` 线程 | 时钟树与 RTOS 调度器已就绪，外设初始化前的内核级早期准备 |
+| `InitPreDevice` | 开发者钩子 | `30` | `startup` 线程 | CubeMX 外设初始化前的板载可控电源使能或特殊引脚预处理 |
+| `InitDevice` | 系统 + 钩子 | `35` | `startup` 线程 | 先执行 `bsp::initPeripherals()`（全部 `MX_*_Init` 与 `USER CODE 2`），再运行本阶段钩子初始化非 Cube 管理的板载硬件 |
+| `InitPostDevice` | 开发者钩子 | `40` | `startup` 线程 | 底层硬件连通性探测或板级版本识别（此时 C++ 全局对象尚未构造） |
+| `InitPreEnv` | 开发者钩子 | `50` | `startup` 线程 | C++ 全局对象构造前的原始配置区或静态内存池准备 |
+| `InitEnv` | 系统 + 钩子 | `55` | `startup` 线程 | 先执行唯一一次 C++ 全局构造（`__libc_init_array`），再运行本阶段钩子与 `CREATE_THREAD_STATIC` 创建静态线程并暂挂 |
+| `InitPostEnv` | 开发者钩子 | `60` | `startup` 线程 | 受管端口 `Port::init()`（`Spi`/`I2c` 可读写、`Uart` 可发送，异步接收仍关闭）、跨模块公共 IPC `.init()` 与早期日志通道就绪 |
+| `InitService` | 常用 · 服务 | `70` | `startup` 线程 | 系统服务与板外器件：如 `10` 外部存储、`20` KV 参数与 OTA 状态读取、`50` 日志/OTA 服务、传感器配置与集中配 CAN 滤波（私有 IPC 就地 `.init()`） |
+| `InitApp` | 常用 · 业务 | `80` | `startup` 线程 | 业务模块装配：就地 `.init()` 私有队列/锁/`Timer`，读取 KV 参数，完成全部 `onReceive.connect` / `onError.connect` 订阅 |
+| `InitLate` | 常用 · 激活 | `90` | `startup` 线程 | 统一激活：开启 `Uart` / `Fdcan` / `Can` 异步收发与 `Timer::start()`，末尾（如优先级 `90`）启动硬件看门狗 `IWDG` |
+| 起跑线统一放行 | 系统自动 | — | 业务并发线程 | `Kernel::releaseStartupThreads()` 一次性唤醒全部暂挂线程，引导线程自毁退出，业务任务正式并发运行 |
+
+`Signal::connect` 与外设参数/滤波器重配（`writeConfig` / `Fdcan::setFilter`）均应在 `InitLate` 之前完成，异步收发 `Port::start()` 与软件定时器 `Timer::start()` 统一收口到 `InitLate`，防止硬件接收中断抢占 `Signal` 扩容或 `14` 级定时器守护线程在后续 `os::delay` / DMA 等待期间提前触发回调（单文件简单工程若无多模块共享总线，也可在 `InitLate` 内连写 `Port::init()` 与 `start()`）。
 
 ## 线程优先级
 
@@ -72,7 +85,7 @@ NomadOS/
 namespace {
 constinit os::rtos::MessageQueue<std::uint32_t, 8> sampleQueue{};
 
-InitPostEnv(initResources) {
+InitApp(initResources) {
     if (!sampleQueue.init()) os::panic("sampleQueue init failed");
 }
 
@@ -105,7 +118,7 @@ const os::uart::ReceiveConfig rxCfg{
     // .auto_recover 默认为 true，硬件错误停机后由 UartTask 自动重置并重新挂载接收
 };
 
-InitPostEnv(bindUart) {
+InitApp(bindUart) {
     Port::onReceive.connect([](std::span<const std::uint8_t> frame) {
         (void)Port::transmit<os::TransferMode::dma>(frame, units::time::milliseconds{10});
     });
@@ -129,7 +142,7 @@ InitLate(startUart) {
 ```cpp
 using CanBus = os::Fdcan<1>;
 
-InitPostEnv(bindCan) {
+InitApp(bindCan) {
     CanBus::onReceive.connect([](const os::fdcan::RxFrame& frame) {
         if (frame.header.id == 0x201U) {
             // 处理反馈数据 frame.data
@@ -185,7 +198,7 @@ void readRegister(std::uint8_t reg, std::uint8_t& value) {
 | `NOMADOS_FDCAN_THREAD_STACK_BASE_BYTES` | `1024` | 队列版共享 `FdcanTask` 静态栈字节数 |
 | `NOMADOS_CAN_THREAD_STACK_BASE_BYTES` | `1024` | 队列版共享 `CanTask` 静态栈字节数 |
 | `NOMADOS_{UART,FDCAN,CAN}_THREAD_PRIORITY` | `Priority::COMM` | 对应共享通信工作线程优先级 |
-| `NOMADOS_STARTUP_MAX_THREADS` | `16` | 启动期间最多暂挂的工作线程数量 |
+| `NOMADOS_STARTUP_MAX_THREADS` | `32` | 启动期间最多暂挂的工作线程数量（含后台通信与系统服务线程） |
 
 此外可通过 CMake 选项 `-DNOMADOS_RTOS_DYNAMIC_THREADS=ON`（默认 `OFF`，即 `0 B` 内核动态堆）启用 `DynamicThread` 与 FreeRTOS `heap_4`，并通过 `-DNOMADOS_RTOS_HEAP_BYTES=<字节数>`（默认 `24576`）指定内核堆容量。
 

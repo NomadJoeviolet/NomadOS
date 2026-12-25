@@ -1,8 +1,8 @@
 #pragma once
 
-// 启动线程在构造函数和 InitLate 全部完成前，最多暂挂这些工作线程。
+// 启动线程在构造函数和全部启动阶段完成前，最多暂挂这些工作线程（含后台通信与服务线程）。
 #ifndef NOMADOS_STARTUP_MAX_THREADS
-#define NOMADOS_STARTUP_MAX_THREADS 16
+#define NOMADOS_STARTUP_MAX_THREADS 32
 #endif
 
 // 启动编排线程（bootstrap）栈字节数；MSP 承担时钟初始化，此处覆盖外设初始化与全局构造并保留 O0 余量。
